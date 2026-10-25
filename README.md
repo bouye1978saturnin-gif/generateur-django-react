@@ -11,79 +11,107 @@ Base de départ pour applications SaaS et projets métier.
 - Python 3.11+
 - Node.js 20+
 - npm 10+
+- Git
 
 ---
 
 ## Installation (développement)
 
+Toutes les commandes s'exécutent **depuis la racine du projet** sauf indication contraire.
+
 ### 1. Cloner le projet
 
-```bash
+```powershell
 git clone <url-du-repo>
-cd boilerplate-react-django
+cd boilerplace-react-django
 ```
 
-### 2. Backend Django
+### 2. Environnement virtuel Python
 
 ```powershell
-# Créer et activer l'environnement virtuel
 python -m venv .venv
 .venv\Scripts\activate
+```
 
+### 3. Backend Django
+
+```powershell
 # Installer les dépendances
 pip install -r backend/requirements.txt
 
 # Configurer les variables d'environnement
 copy backend\.env.example backend\.env
-# Éditer backend\.env et remplacer SECRET_KEY
+# Ouvrir backend\.env et remplacer SECRET_KEY par une vraie clé (voir commande ci-dessous)
+```
 
+Générer une `SECRET_KEY` :
+```powershell
+python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+```
+
+```powershell
 # Appliquer les migrations
 cd backend
 python manage.py migrate
 
-# (Optionnel) Créer un superutilisateur admin
+# (Optionnel) Créer un superutilisateur pour l'interface admin
 python manage.py createsuperuser
 ```
 
-### 3. Frontend React
+> **Note :** ce projet utilise l'**email** comme identifiant (pas le username).
+> Django demandera dans cet ordre : `Email address` → `Username` → `Password`.
+
+```powershell
+# Revenir à la racine
+cd ..
+```
+
+### 4. Frontend React
 
 ```powershell
 cd frontend
 npm install
+cd ..
 ```
 
 ---
 
 ## Lancement en développement
 
+Ouvrir **deux terminaux** depuis la racine du projet.
+
 ```powershell
-# Terminal 1 — Backend (port 8000)
+# Terminal 1 — Backend Django (port 8000)
 .venv\Scripts\activate
 cd backend
 python manage.py runserver
+```
 
-# Terminal 2 — Frontend (port 5173)
+```powershell
+# Terminal 2 — Frontend React (port 5173)
 cd frontend
 npm run dev
 ```
 
+Application disponible sur `http://localhost:5173`
+API disponible sur `http://localhost:8000`
+
 ---
 
-## Tests
+## Vérifications et tests
 
 ```powershell
-# Backend — 23 tests
-.venv\Scripts\activate
-cd backend
-python manage.py test
+# Vérifier la configuration Django
+cd backend && python manage.py check
 
-# Frontend — linter
-cd frontend
-npm run lint
+# Lancer les tests backend (23 tests)
+cd backend && python manage.py test
 
-# Frontend — build de production
-cd frontend
-npm run build
+# Linter frontend
+cd frontend && npm run lint
+
+# Build de production frontend
+cd frontend && npm run build
 ```
 
 ---
@@ -94,36 +122,137 @@ npm run build
 |---------|-----|-------|-------------|
 | GET | `/api/v1/health/` | Public | Santé de l'API |
 | POST | `/api/v1/auth/register/` | Public | Inscription |
-| POST | `/api/v1/auth/login/` | Public | Connexion (retourne JWT) |
-| POST | `/api/v1/auth/token/refresh/` | Public | Rafraîchir le token |
-| POST | `/api/v1/auth/logout/` | Authentifié | Déconnexion + blacklist |
-| GET/PATCH | `/api/v1/auth/me/` | Authentifié | Profil utilisateur |
+| POST | `/api/v1/auth/login/` | Public | Connexion — retourne access + refresh token |
+| POST | `/api/v1/auth/token/refresh/` | Public | Rafraîchir le token d'accès |
+| POST | `/api/v1/auth/logout/` | Authentifié | Déconnexion + blacklist du refresh token |
+| GET | `/api/v1/auth/me/` | Authentifié | Lire le profil utilisateur |
+| PATCH | `/api/v1/auth/me/` | Authentifié | Modifier le profil (first_name, last_name, username) |
+
+---
+
+## Pages React
+
+| URL | Accès | Description |
+|-----|-------|-------------|
+| `/` | Public | Page d'accueil |
+| `/login` | Public | Connexion |
+| `/register` | Public | Inscription |
+| `/dashboard` | Authentifié | Tableau de bord (profil utilisateur) |
+
+---
+
+## Démarrer un nouveau projet depuis ce boilerplate
+
+Cette procédure permet de créer un nouveau projet indépendant, sans récupérer les secrets, la base de données ou les données de l'ancien projet.
+
+### 1. Copier le code source
+
+```powershell
+# Copier le dossier sous un nouveau nom
+xcopy /E /I boilerplace-react-django mon-nouveau-projet
+cd mon-nouveau-projet
+```
+
+Ou via Git (recommandé) :
+```powershell
+git clone <url-du-repo> mon-nouveau-projet
+cd mon-nouveau-projet
+# Supprimer le lien avec le dépôt d'origine
+Remove-Item -Recurse -Force .git
+git init
+```
+
+### 2. Supprimer les données de l'ancien projet
+
+```powershell
+# Supprimer la base de données (ne contient que des données de dev)
+Remove-Item backend\db.sqlite3 -ErrorAction SilentlyContinue
+
+# Supprimer les secrets (ne jamais copier un .env d'un projet à l'autre)
+Remove-Item backend\.env -ErrorAction SilentlyContinue
+```
+
+### 3. Créer un nouvel environnement virtuel
+
+```powershell
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r backend/requirements.txt
+```
+
+### 4. Configurer les secrets du nouveau projet
+
+```powershell
+copy backend\.env.example backend\.env
+```
+
+Ouvrir `backend\.env` et générer une nouvelle `SECRET_KEY` :
+```powershell
+python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+```
+
+Coller la clé générée dans `backend\.env`.
+
+### 5. Initialiser la base de données
+
+```powershell
+cd backend
+python manage.py migrate
+python manage.py createsuperuser
+cd ..
+```
+
+### 6. Installer les dépendances frontend
+
+```powershell
+cd frontend
+npm install
+cd ..
+```
+
+### 7. Adapter le nom du projet (optionnel)
+
+| Fichier | Champ à modifier |
+|---------|-----------------|
+| `frontend/index.html` | `<title>` |
+| `frontend/package.json` | `"name"` |
+| `README.md` | Titre et description |
+| `CLAUDE.md` | Titre |
+
+### 8. Lancer le projet
+
+```powershell
+# Terminal 1
+.venv\Scripts\activate && cd backend && python manage.py runserver
+
+# Terminal 2
+cd frontend && npm run dev
+```
 
 ---
 
 ## Déploiement en production
 
-### Variables d'environnement (backend/.env)
+### Variables d'environnement (`backend/.env`)
 
 ```env
-SECRET_KEY=<générer avec la commande ci-dessous>
+SECRET_KEY=<générer avec la commande ci-dessus>
 DEBUG=False
 ALLOWED_HOSTS=mondomaine.com,www.mondomaine.com
 CORS_ALLOWED_ORIGINS=https://mondomaine.com
 DATABASE_URL=postgresql://user:password@host:5432/dbname
 ```
 
-Générer une SECRET_KEY :
-```bash
-python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
-```
-
 ### Préparer le backend
 
 ```bash
+# Activer l'environnement virtuel
+source .venv/bin/activate  # Linux/Mac
+# ou : .venv\Scripts\activate  # Windows
+
 pip install -r backend/requirements.txt
-# Décommenter psycopg2 dans requirements.txt si PostgreSQL
-pip install psycopg2==2.9.10
+# Pour PostgreSQL : décommenter psycopg2 dans requirements.txt puis :
+# pip install psycopg2==2.9.10
 
 cd backend
 python manage.py migrate
@@ -143,31 +272,29 @@ gunicorn config.wsgi --workers 2 --bind 0.0.0.0:8000
 cd frontend
 npm install
 npm run build
-# Les fichiers sont dans frontend/dist/
+# Fichiers de sortie dans frontend/dist/
 ```
 
 ### Architecture recommandée
 
 ```
 Internet → Nginx
-              ├── / → frontend/dist/ (fichiers statiques React)
-              └── /api/ → Gunicorn:8000 (Django)
+              ├── /        → frontend/dist/   (React, fichiers statiques)
+              └── /api/    → Gunicorn:8000    (Django)
 ```
 
-**Exemple de configuration Nginx minimale :**
+**Configuration Nginx minimale :**
 
 ```nginx
 server {
     listen 80;
     server_name mondomaine.com;
 
-    # Frontend React
     location / {
         root /chemin/vers/frontend/dist;
         try_files $uri $uri/ /index.html;
     }
 
-    # Backend Django
     location /api/ {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
@@ -195,18 +322,29 @@ import Badge from './components/ui/Badge'
 import { Card, CardHeader, CardBody, CardFooter } from './components/ui/Card'
 import Spinner from './components/ui/Spinner'
 
-// Exemples
 <Button variant="primary" loading={true}>Envoyer</Button>
 <Button variant="secondary">Annuler</Button>
 <Button variant="destructive">Supprimer</Button>
+<Button variant="ghost" size="sm">Voir</Button>
 
-<Input label="Email" error="Email invalide" />
+<Input label="Email" error="Email invalide" helper="Format: nom@domaine.com" />
 
 <Alert variant="success" dismissible>Opération réussie.</Alert>
 <Alert variant="error">Une erreur est survenue.</Alert>
+<Alert variant="warning">Attention.</Alert>
+<Alert variant="info">Information.</Alert>
 
 <Badge variant="success">Actif</Badge>
 <Badge variant="warning">En attente</Badge>
+<Badge variant="error">Erreur</Badge>
+
+<Card>
+  <CardHeader><h2>Titre</h2></CardHeader>
+  <CardBody>Contenu</CardBody>
+  <CardFooter>Actions</CardFooter>
+</Card>
+
+<Spinner size="md" />
 ```
 
 ---
@@ -214,25 +352,34 @@ import Spinner from './components/ui/Spinner'
 ## Structure du projet
 
 ```
-boilerplate-react-django/
-├── .venv/                  Environnement virtuel Python
+boilerplace-react-django/
+├── .gitignore
+├── .venv/                      Environnement virtuel Python (non versionné)
+├── CLAUDE.md                   Règles du projet pour Claude Code
+├── README.md
+│
 ├── backend/
-│   ├── accounts/           Auth : User, serializers, vues, tests
-│   ├── core/               Health check, utilitaires
-│   ├── config/             Settings, URLs, WSGI
-│   ├── .env                Variables d'environnement (non versionné)
-│   ├── .env.example        Template
-│   ├── Procfile            Déploiement Gunicorn
-│   └── requirements.txt
+│   ├── .env                    Secrets locaux (non versionné)
+│   ├── .env.example            Template des variables d'environnement
+│   ├── Procfile                Déploiement Gunicorn
+│   ├── requirements.txt
+│   ├── manage.py
+│   ├── accounts/               Auth : modèle User, serializers, vues, tests
+│   │   └── migrations/
+│   ├── core/                   Health check
+│   └── config/                 Settings, URLs, WSGI
+│
 └── frontend/
-    ├── src/
-    │   ├── api/            Client Axios + fonctions auth
-    │   ├── components/ui/  Design system (Button, Input, Alert…)
-    │   ├── features/auth/  AuthContext
-    │   ├── hooks/          useAuth
-    │   ├── layouts/        MainLayout
-    │   ├── pages/          Home, Login, Register, Dashboard, 404
-    │   └── routes/         AppRouter, ProtectedRoute
     ├── .env.example
-    └── package.json
+    ├── index.html
+    ├── package.json
+    ├── vite.config.js
+    └── src/
+        ├── api/                Client Axios + fonctions auth
+        ├── components/ui/      Design system (Button, Input, Alert, Badge, Card, Spinner)
+        ├── features/auth/      AuthContext (login, register, logout)
+        ├── hooks/              useAuth
+        ├── layouts/            MainLayout
+        ├── pages/              Home, Login, Register, Dashboard, 404
+        └── routes/             AppRouter, ProtectedRoute
 ```
