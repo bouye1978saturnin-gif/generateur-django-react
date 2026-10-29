@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "test": "node --test \"src/**/*.test.js\"",
+    "test": "node -e \"if (!require('fs').globSync('src/**/*.test.js').length) { console.error('Aucun fichier de test trouvé (src/**/*.test.js)'); process.exit(1) }\" && node --test \"src/**/*.test.js\"",
     "preview": "vite preview"
   },
   "dependencies": {
