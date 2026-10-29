@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { authApi } from '../../api/auth'
+import { endSession } from './session'
 
 const AuthContext = createContext(null)
 
@@ -33,14 +34,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
-    const refresh = localStorage.getItem('refresh_token')
-    try {
-      if (refresh) await authApi.logout(refresh)
-    } catch {
-      // On nettoie dans tous les cas
-    }
-    localStorage.removeItem('access_token')
-    localStorage.removeItem('refresh_token')
+    await endSession()
     setAccessToken(null)
     setUser(null)
     navigate('/login')

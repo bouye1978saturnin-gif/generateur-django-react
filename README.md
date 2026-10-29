@@ -104,8 +104,14 @@ API disponible sur `http://localhost:8000`
 # Vérifier la configuration Django
 cd backend && python manage.py check
 
-# Lancer les tests backend (23 tests)
+# Vérifier qu'aucune migration n'est en attente
+cd backend && python manage.py makemigrations --check --dry-run
+
+# Lancer les tests backend (authentification, autorisations, limitation de débit, réglages)
 cd backend && python manage.py test
+
+# Lancer les tests frontend (client API, renouvellement JWT, déconnexion) — node:test, sans dépendance
+cd frontend && npm test
 
 # Linter frontend
 cd frontend && npm run lint
@@ -113,6 +119,26 @@ cd frontend && npm run lint
 # Build de production frontend
 cd frontend && npm run build
 ```
+
+Les tests de réglages lancent de courts processus Django avec des variables fictives : ils ne lisent ni ne modifient `backend/.env`.
+
+---
+
+## Protections de sécurité incluses
+
+| Protection | Détail |
+|---|---|
+| Mots de passe | Validateurs Django appliqués à l'inscription : longueur, mots de passe courants, uniquement numériques, trop proches de l'email ou du nom d'utilisateur |
+| Limitation de débit | Par IP : connexion 10/min, inscription 5/h, renouvellement du token 30/min (réponse 429). Compteurs en mémoire, propres à chaque worker : ce n'est pas une protection contre une attaque distribuée |
+| IP client | `X-Forwarded-For` ignoré par défaut (`DRF_NUM_PROXIES=0`) : un client ne peut pas falsifier son IP pour contourner les limites |
+| JWT | Access token 15 min, refresh token 7 jours, rotation et blacklist de l'ancien refresh token |
+| Déconnexion | Le frontend envoie le refresh token courant, même après une rotation ; l'état local est nettoyé même si le serveur échoue. Une panne serveur n'est pas masquée en « token invalide » |
+| Client API | Un seul renouvellement pour des requêtes concurrentes, pas de boucle, pas de renouvellement sur les endpoints d'authentification |
+| HTTPS (`DEBUG=False`) | Redirection HTTPS, HSTS 1 an (preload désactivé par défaut), cookies sécurisés. En-tête de proxy pris en compte seulement si `TRUST_PROXY_SSL_HEADER=True` |
+| Admin | Chemin configurable (`DJANGO_ADMIN_PATH`) ; il ne remplace pas l'authentification de l'admin |
+| Journaux | Avertissements et erreurs Django vers la console, sans en-têtes, corps de requête ni tokens |
+
+Limite connue : un access token reste valide jusqu'à son expiration (15 min) après la déconnexion ; les tokens sont stockés dans `localStorage`.
 
 ---
 
@@ -236,11 +262,16 @@ cd frontend && npm run dev
 ### Variables d'environnement (`backend/.env`)
 
 ```env
-SECRET_KEY=<générer avec la commande ci-dessus>
+SECRET_KEY=<générer avec la commande ci-dessus, une clé distincte par environnement>
 DEBUG=False
 ALLOWED_HOSTS=mondomaine.com,www.mondomaine.com
 CORS_ALLOWED_ORIGINS=https://mondomaine.com
 DATABASE_URL=postgresql://user:password@host:5432/dbname
+# Selon l'hébergement (voir backend/.env.example) :
+# CSRF_TRUSTED_ORIGINS=https://mondomaine.com
+# TRUST_PROXY_SSL_HEADER=True     # uniquement derrière un proxy de confiance
+# DRF_NUM_PROXIES=0               # à mesurer sur l'hébergeur avant de changer
+# DJANGO_ADMIN_PATH=gestion-a-personnaliser
 ```
 
 ### Préparer le backend
@@ -299,16 +330,27 @@ server {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
     }
 }
 ```
+
+Derrière ce Nginx (et lui seul), activer `TRUST_PROXY_SSL_HEADER=True` ; pour la limitation de débit par IP,
+vérifier l'en-tête `X-Forwarded-For` réellement reçu avant de régler `DRF_NUM_PROXIES`.
 
 ### Plateformes cloud (Railway, Render, Heroku)
 
 Le fichier `backend/Procfile` est préconfiguré :
 ```
-web: gunicorn config.wsgi --workers 2 --bind 0.0.0.0:$PORT
+web: python manage.py collectstatic --noinput && gunicorn config.wsgi --workers 2 --bind 0.0.0.0:$PORT
 ```
+
+- `collectstatic` est lancé au démarrage, dans le conteneur qui sert l'application : avec `DEBUG=False`,
+  l'admin renvoie une erreur 500 si le manifeste des fichiers statiques est absent.
+- Les migrations (`python manage.py migrate --noinput`) se lancent dans la commande de pré-déploiement
+  de la plateforme, pas dans le `Procfile`.
+- Ces réglages sont vérifiés par des tests locaux ; un déploiement réel reste à valider sur la plateforme.
 
 ---
 

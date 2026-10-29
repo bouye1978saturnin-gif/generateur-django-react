@@ -41,11 +41,30 @@ boilerplace-react-django/
 
 ### Sécurité
 - Ne jamais mettre de secrets dans le code source
-- Ne jamais versionner `.env`, `.venv/`, `node_modules/`, `db.sqlite3`
+- Ne jamais versionner `.env` (ni ses variantes), `.venv/`, `node_modules/`, `db.sqlite3`
 - `DEBUG=True` uniquement en développement
 - `CORS_ALLOWED_ORIGINS` doit être restrictif en production
 - Valider toutes les entrées côté serveur
 - Ne jamais retourner d'informations sensibles dans les erreurs API
+- Ne jamais journaliser de mot de passe, token JWT, cookie ou secret
+- Ne jamais faire confiance à un en-tête de proxy (`X-Forwarded-For`, `X-Forwarded-Proto`) sans configuration
+  explicite : `DRF_NUM_PROXIES=0` et `TRUST_PROXY_SSL_HEADER=False` par défaut
+- Capturer des exceptions précises (ex. `TokenError`) : une panne serveur ne doit pas devenir une erreur 400
+- Inscription : les validateurs `AUTH_PASSWORD_VALIDATORS` s'appliquent via `RegisterSerializer.validate`
+- Limitation de débit (`ScopedRateThrottle`) : scopes `auth_login` 10/min, `auth_register` 5/h,
+  `auth_refresh` 30/min ; tout nouvel endpoint public sensible doit recevoir un scope
+
+### Variables d'environnement (backend/.env, voir `.env.example`)
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `SECRET_KEY` | — (obligatoire) | Signe aussi les JWT ; une clé distincte par environnement |
+| `DEBUG` | `False` | `True` uniquement en développement |
+| `ALLOWED_HOSTS`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | voir `.env.example` | Listes séparées par des virgules, éléments vides ignorés |
+| `TRUST_PROXY_SSL_HEADER` | `False` | `True` seulement derrière un proxy de confiance |
+| `DRF_NUM_PROXIES` | `0` | Proxys de confiance pour l'IP client ; à mesurer avant de changer |
+| `SECURE_HSTS_PRELOAD` | `False` | Activation explicite seulement |
+| `DJANGO_ADMIN_PATH` | `admin` | Lettres, chiffres, `-`, `_` ; ni `api` ni `static` |
+| `DATABASE_URL` | vide (SQLite) | PostgreSQL en production |
 
 ### Backend Django
 - `AUTH_USER_MODEL = "accounts.User"` — ne jamais modifier après la première migration
@@ -76,8 +95,10 @@ Ces fichiers sont stables et fonctionnels. Les modifier sans raison précise ris
 |---------|--------|
 | `accounts/migrations/0001_initial.py` | Migration initiale du modèle User — ne jamais supprimer |
 | `config/settings.py` | Configuration centrale — modifier via `.env` autant que possible |
-| `src/api/client.js` | Gère le refresh token et la queue des requêtes — logique fragile |
+| `src/api/client.js` | Gère le refresh token et la queue des requêtes — logique fragile, couverte par `client.test.js` |
 | `src/features/auth/AuthContext.jsx` | État global d'authentification — toute modification impacte toute l'app |
+| `src/features/auth/session.js` | Fin de session (déconnexion + nettoyage local même en cas d'erreur) |
+| `backend/Procfile` | `collectstatic` avant Gunicorn : sans lui, l'admin renvoie une 500 en production |
 | `src/routes/ProtectedRoute.jsx` | Garde de sécurité des routes privées |
 
 ---
@@ -94,16 +115,26 @@ python manage.py check            # Vérifier la configuration
 python manage.py migrate          # Appliquer les migrations
 python manage.py makemigrations   # Créer de nouvelles migrations
 python manage.py createsuperuser  # Créer un administrateur (email comme identifiant)
-python manage.py test             # Lancer les 23 tests
+python manage.py test             # Lancer tous les tests backend
+python manage.py makemigrations --check --dry-run  # Vérifier qu'aucune migration n'est en attente
 ```
 
 ### Frontend (depuis le dossier frontend/)
 
 ```powershell
 npm run dev      # Serveur de développement (port 5173)
+npm test         # Tests du client API et de la session (node:test, sans dépendance)
 npm run build    # Build de production
 npm run lint     # Vérification du code (oxlint)
 npm run preview  # Prévisualiser le build de production
+```
+
+### Vérification complète avant un commit
+
+```powershell
+cd backend ; python manage.py check ; python manage.py makemigrations --check --dry-run ; python manage.py test
+cd ..\frontend ; npm test ; npm run lint ; npm run build
+cd .. ; git diff --check ; git add -A --dry-run   # contrôler qu'aucun fichier sensible n'est proposé
 ```
 
 ---

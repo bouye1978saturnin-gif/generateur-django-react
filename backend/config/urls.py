@@ -1,8 +1,10 @@
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    # Chemin configurable par DJANGO_ADMIN_PATH (normalisé et validé dans settings.py)
+    path(f"{settings.ADMIN_PATH}/", admin.site.urls),
     # Compatibilité : ancien endpoint de santé conservé
     path("api/", include("core.urls")),
     # API versionnée

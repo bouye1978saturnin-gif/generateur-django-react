@@ -8,8 +8,13 @@ const client = axios.create({
 client.interceptors.request.use((config) => {
   const token = localStorage.getItem('access_token')
   if (token) config.headers.Authorization = `Bearer ${token}`
+  // Lu à chaque envoi : une nouvelle tentative après rotation transmet le refresh token courant
+  if (config.sendRefreshToken) config.data = { refresh: localStorage.getItem('refresh_token') }
   return config
 })
+
+// Un 401 sur ces endpoints signifie « identifiants ou token refusés », pas « access expiré »
+const AUTH_ENDPOINTS = ['/auth/login/', '/auth/register/', '/auth/token/refresh/']
 
 // File d'attente des requêtes pendant le refresh
 let isRefreshing = false
@@ -25,7 +30,7 @@ client.interceptors.response.use(
   async (error) => {
     const original = error.config
 
-    if (error.response?.status !== 401 || original._retry) {
+    if (error.response?.status !== 401 || original._retry || AUTH_ENDPOINTS.includes(original.url)) {
       return Promise.reject(error)
     }
 
@@ -33,6 +38,7 @@ client.interceptors.response.use(
       return new Promise((resolve, reject) => {
         queue.push({ resolve, reject })
       }).then((token) => {
+        original._retry = true
         original.headers.Authorization = `Bearer ${token}`
         return client(original)
       })

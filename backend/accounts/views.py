@@ -1,14 +1,29 @@
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, permission_classes, throttle_classes, throttle_scope
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from .serializers import RegisterSerializer, UserProfileSerializer
 
 
+class LoginView(TokenObtainPairView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
+
+
+class RefreshView(TokenRefreshView):
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_refresh"
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
+@throttle_classes([ScopedRateThrottle])
+@throttle_scope("auth_register")
 def register(request):
     serializer = RegisterSerializer(data=request.data)
     if not serializer.is_valid():
@@ -37,7 +52,9 @@ def logout(request):
         )
     try:
         RefreshToken(refresh_token).blacklist()
-    except Exception:
+    except TokenError:
+        # Token mal formé, expiré, déjà blacklisté ou de mauvais type. Toute autre exception
+        # (base indisponible...) remonte en erreur 500 au lieu d'être masquée.
         return Response(
             {"detail": "Token invalide."},
             status=status.HTTP_400_BAD_REQUEST,
