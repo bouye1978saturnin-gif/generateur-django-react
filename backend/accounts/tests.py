@@ -158,9 +158,9 @@ class MeTests(AuthAPITestCase):
 
     def test_me_patch_updates_profile(self):
         self._auth()
-        response = self.client.patch(ME_URL, {'first_name': 'Saturnin'})
+        response = self.client.patch(ME_URL, {'first_name': 'Alice'})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['first_name'], 'Saturnin')
+        self.assertEqual(response.data['first_name'], 'Alice')
 
     def test_me_patch_cannot_change_email(self):
         self._auth()
