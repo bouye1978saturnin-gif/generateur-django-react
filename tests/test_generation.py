@@ -115,7 +115,8 @@ FICTIVE_DATABASE_URL = "postgresql://fictif:fictif@127.0.0.1:5432/fictif"
 
 def essential_files(package, database):
     files = [
-        ".gitignore", "README.md", "CLAUDE.md", ANSWERS_FILE, "scripts/dev.py", "scripts/init_env.py",
+        ".gitignore", ".gitattributes", "README.md", "CLAUDE.md", ANSWERS_FILE, "scripts/dev.py",
+        "scripts/init_env.py",
         "backend/manage.py", "backend/requirements.txt", "backend/Procfile", "backend/.env.example",
         f"backend/{package}/__init__.py", f"backend/{package}/settings.py", f"backend/{package}/urls.py",
         f"backend/{package}/wsgi.py", f"backend/{package}/asgi.py",
@@ -259,6 +260,91 @@ def load_init_env_module(path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+# ── Fins de ligne et core.autocrlf (lot E2.1) ────────────────────────────────
+
+COPIER_CLI = [sys.executable, "-m", "copier"]
+GIT_IDENTITY = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
+# Modifications apportées par la version fictive v1.1.0 du modèle (dépôt temporaire uniquement)
+TEMPLATE_V11_README_LINE = "Ligne ajoutée par la version 1.1.0 du modèle."
+TEMPLATE_V11_VIEWS_LINE = "# Ajout de la version 1.1.0 du modèle"
+
+
+def git_env(autocrlf):
+    """Environnement Git avec core.autocrlf imposé, sans toucher à la configuration de l'utilisateur.
+
+    GIT_CONFIG_COUNT/KEY/VALUE (Git >= 2.31) prime sur ~/.gitconfig et est hérité par les
+    commandes Git lancées par Copier.
+    """
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG_")}
+    env.update(GIT_IDENTITY, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf",
+               GIT_CONFIG_VALUE_0=autocrlf, PYTHONDONTWRITEBYTECODE="1")
+    return env
+
+
+def run_git(test, args, cwd, env, check=True):
+    result = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True,
+                            encoding="utf-8", errors="replace", timeout=300)
+    if check:
+        test.assertEqual(result.returncode, 0, f"git {' '.join(args)} : {result.stderr[-2000:]}")
+    return result
+
+
+def edit_text(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    if old not in text:
+        raise AssertionError(f"{path.name} : texte attendu introuvable ({old!r})")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+
+
+def build_template_repo(test, destination, with_gitattributes=True):
+    """Dépôt Git temporaire du générateur, versions fictives v1.0.0 puis v1.1.0.
+
+    Instantané de l'arbre de travail (changements non validés compris) : les tags n'existent
+    que dans ce dépôt jetable, jamais dans le dépôt réel.
+    """
+    listing = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             cwd=REPO_ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    for relative in filter(None, listing.split("\0")):
+        source = REPO_ROOT / relative
+        if not source.is_file() or (not with_gitattributes and relative == "template/.gitattributes"):
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    env = git_env("false")
+    run_git(test, ["init", "-q"], destination, env)
+    run_git(test, ["add", "-A"], destination, env)
+    run_git(test, ["commit", "-q", "-m", "modèle v1.0.0"], destination, env)
+    run_git(test, ["tag", "v1.0.0"], destination, env)
+    edit_text(destination / "template/README.md.jinja", "## Installation",
+              f"## Nouveautés\n\n{TEMPLATE_V11_README_LINE}\n\n## Installation")
+    views = destination / "template/backend/core/views.py"
+    views.write_bytes(views.read_bytes() + f"\n{TEMPLATE_V11_VIEWS_LINE}\n".encode("utf-8"))
+    run_git(test, ["commit", "-q", "-am", "modèle v1.1.0"], destination, env)
+    run_git(test, ["tag", "v1.1.0"], destination, env)
+    return destination
+
+
+def copier_data_args(data):
+    return [arg for key, value in (data or {}).items() for arg in ("-d", f"{key}={value}")]
+
+
+def text_files_with_crlf(root):
+    """Fichiers texte (sans octet nul) contenant au moins une fin de ligne CRLF, hors .git."""
+    found = []
+    for path in root.rglob("*"):
+        if path.is_file() and ".git" not in path.relative_to(root).parts:
+            data = path.read_bytes()
+            if b"\0" not in data and b"\r\n" in data:
+                found.append(path.relative_to(root).as_posix())
+    return sorted(found)
+
+
+def porcelain_paths(status_output):
+    return sorted(line[3:] for line in status_output.splitlines() if line.strip())
 
 
 def assert_html_title(test, page, expected_name):
@@ -1029,6 +1115,155 @@ class ValidatorTests(unittest.TestCase):
             generate(Path(tmp) / "projet")
             answers = yaml.safe_load((Path(tmp) / "projet" / ANSWERS_FILE).read_text(encoding="utf-8"))
             self.assertEqual(answers["database"], "sqlite")
+
+
+# ── Fins de ligne : génération, clone et copier update (lot E2.1) ────────────
+
+class LineEndingChecks:
+    """Le .gitattributes généré neutralise core.autocrlf : aucun CRLF, aucune modification artificielle.
+
+    Chaque classe crée un dépôt de modèle jetable (tags fictifs v1.0.0 et v1.1.0) ; Copier et Git
+    sont lancés en sous-processus avec core.autocrlf imposé par variables d'environnement.
+    """
+
+    DATA = None
+    EXPECTED = DEFAULT_PROJECT
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="copier-eol-test-")
+        cls.root = Path(cls._tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        if not hasattr(type(self), "template_repo"):
+            type(self).template_repo = build_template_repo(self, self.root / "modele")
+
+    def generated_project(self, name, autocrlf):
+        """Projet généré en v1.0.0 puis versionné (premier commit), comme le ferait l'utilisateur."""
+        env = git_env(autocrlf)
+        project = self.root / name
+        result = subprocess.run(COPIER_CLI + ["copy", "--defaults", "--quiet", "--vcs-ref", "v1.0.0",
+                                              *copier_data_args(self.DATA), str(self.template_repo), str(project)],
+                                env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                                timeout=600)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        run_git(self, ["init", "-q"], project, env)
+        run_git(self, ["add", "-A"], project, env)
+        run_git(self, ["commit", "-q", "-m", "génération v1.0.0"], project, env)
+        return project, env
+
+    def assert_index_and_worktree_are_lf(self, project, env):
+        """Index et copie de travail : LF pour tout fichier texte ; seul hero.png est binaire."""
+        for line in run_git(self, ["ls-files", "--eol"], project, env).stdout.splitlines():
+            info, path = line.split("\t", 1)
+            index_eol, worktree_eol = info.split()[:2]
+            with self.subTest(fichier=path):
+                if path.endswith(".png"):
+                    self.assertEqual((index_eol, worktree_eol), ("i/-text", "w/-text"))
+                else:
+                    self.assertIn(index_eol, ("i/lf", "i/none"))
+                    self.assertIn(worktree_eol, ("w/lf", "w/none"))
+        self.assertEqual(text_files_with_crlf(project), [])
+
+    def check_checkout(self, autocrlf):
+        project, env = self.generated_project(f"checkout-{autocrlf}", autocrlf)
+        self.assertEqual(run_git(self, ["status", "--porcelain"], project, env).stdout, "")
+        self.assert_index_and_worktree_are_lf(project, env)
+        attributes = run_git(self, ["check-attr", "text", "eol", "--", "frontend/src/App.jsx",
+                                    "frontend/src/assets/hero.png"], project, env).stdout
+        self.assertIn("frontend/src/App.jsx: eol: lf", attributes)
+        self.assertIn("frontend/src/assets/hero.png: text: unset", attributes)
+        # Nouveau clone (autre poste, même réglage) : fichiers LF, aucune modification signalée
+        clone = self.root / f"clone-{autocrlf}"
+        run_git(self, ["clone", "-q", str(project), str(clone)], self.root, env)
+        self.assertEqual(text_files_with_crlf(clone), [])
+        self.assertEqual(run_git(self, ["status", "--porcelain"], clone, env).stdout, "")
+
+    def check_update(self, autocrlf):
+        project, env = self.generated_project(f"update-{autocrlf}", autocrlf)
+        # Personnalisations React, Django et configuration, validées par l'utilisateur
+        customizations = {
+            "frontend/src/App.jsx": "// Personnalisation utilisateur (React)\n",
+            "backend/accounts/admin.py": "# Personnalisation utilisateur (Django)\n",
+            "frontend/vite.config.js": "// Personnalisation utilisateur (configuration)\n",
+        }
+        for relative, line in customizations.items():
+            path = project / relative
+            path.write_bytes(line.encode("utf-8") + path.read_bytes())
+        run_git(self, ["commit", "-q", "-am", "personnalisations"], project, env)
+
+        result = subprocess.run(COPIER_CLI + ["update", "--defaults", "--skip-answered", "--quiet"],
+                                cwd=project, env=env, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=600)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+
+        # Seuls les fichiers réellement modifiés par la v1.1.0 changent
+        status = run_git(self, ["status", "--porcelain"], project, env).stdout
+        self.assertEqual(porcelain_paths(status), [ANSWERS_FILE, "README.md", "backend/core/views.py"],
+                         "modification artificielle détectée")
+        numstat = {line.split("\t")[2]: tuple(line.split("\t")[:2])
+                   for line in run_git(self, ["diff", "--numstat"], project, env).stdout.splitlines()}
+        self.assertEqual(numstat[ANSWERS_FILE], ("1", "1"), "seul _commit change")
+        self.assertEqual(numstat["backend/core/views.py"], ("2", "0"))
+        self.assertEqual(numstat["README.md"][1], "0", "aucune ligne du README supprimée")
+        self.assertIn(TEMPLATE_V11_README_LINE, self.read(project, "README.md"))
+        self.assertIn("_commit: v1.1.0", self.read(project, ANSWERS_FILE))
+        self.assertEqual(run_git(self, ["diff", "--check"], project, env, check=False).returncode, 0,
+                         "ni marqueur de conflit ni espace parasite")
+        for relative, line in customizations.items():
+            self.assertTrue(self.read(project, relative).startswith(line), f"{relative} : personnalisation perdue")
+        self.assertEqual(text_files_with_crlf(project), [])
+        self.assertEqual(sorted(p.name for p in project.rglob("*.rej")), [], "aucun fichier .rej")
+
+    @staticmethod
+    def read(project, relative):
+        return (project / relative).read_text(encoding="utf-8")
+
+    def test_checkout_autocrlf_true(self):
+        self.check_checkout("true")
+
+    def test_checkout_autocrlf_false(self):
+        self.check_checkout("false")
+
+    def test_update_autocrlf_true(self):
+        self.check_update("true")
+
+    def test_update_autocrlf_false(self):
+        self.check_update("false")
+
+
+class SqliteLineEndingTests(LineEndingChecks, unittest.TestCase):
+    """SQLite (valeurs par défaut)."""
+
+
+class PostgresqlLineEndingTests(LineEndingChecks, unittest.TestCase):
+    """PostgreSQL (projet B) : compose.yaml et tests_postgresql.py compris."""
+    DATA = EXPECTED = PROJECT_B
+
+
+class GitattributesControlTests(LineEndingChecks, unittest.TestCase):
+    """Témoin : SANS template/.gitattributes, core.autocrlf=true produit bien des CRLF.
+
+    Prouve que les tests ci-dessus détecteraient la suppression ou l'affaiblissement des règles.
+    """
+
+    def setUp(self):
+        if not hasattr(type(self), "template_repo"):
+            type(self).template_repo = build_template_repo(self, self.root / "modele", with_gitattributes=False)
+
+    test_checkout_autocrlf_true = test_checkout_autocrlf_false = None
+    test_update_autocrlf_true = test_update_autocrlf_false = None
+
+    def test_without_gitattributes_autocrlf_true_creates_crlf(self):
+        project, env = self.generated_project("temoin", "true")
+        self.assertFalse((project / ".gitattributes").exists())
+        clone = self.root / "temoin-clone"
+        run_git(self, ["clone", "-q", str(project), str(clone)], self.root, env)
+        self.assertNotEqual(text_files_with_crlf(clone), [], "le témoin doit reproduire le problème")
 
 
 # ── Tests complets : installation, migrations, suites existantes ─────────────

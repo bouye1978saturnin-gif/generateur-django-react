@@ -1,0 +1,31 @@
+# Fins de ligne du dépôt, indépendantes de la configuration Git de chaque machine (core.autocrlf).
+# Sans ces règles, un poste Windows avec core.autocrlf=true réécrit des fichiers en CRLF lors de
+# `copier update` et Git signale des modifications artificielles.
+
+# Fichiers texte : LF dans le dépôt et dans la copie de travail, sur tous les systèmes
+* text=auto eol=lf
+
+# Scripts de commandes Windows : CRLF obligatoire pour cmd.exe
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Fichiers binaires : jamais de conversion ni de fusion ligne à ligne
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.avif binary
+*.ico binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.eot binary
+*.mp3 binary
+*.mp4 binary
+*.webm binary
+*.zip binary
+*.gz binary
+*.sqlite3 binary
