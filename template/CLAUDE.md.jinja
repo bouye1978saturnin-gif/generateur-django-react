@@ -24,6 +24,7 @@
 ├── compose.yaml                PostgreSQL 17 local (développement uniquement)
 {%- endif %}
 ├── scripts/dev.py              Lancement des serveurs de développement
+├── scripts/init_env.py         Création de backend/.env avec secrets générés (n'écrase jamais)
 ├── backend/
 │   ├── accounts/               Auth : modèle User personnalisé, serializers, vues, tests
 │   ├── core/                   Endpoint de santé et utilitaires communs
@@ -125,6 +126,15 @@ Ces fichiers sont stables et fonctionnels. Les modifier sans raison précise ris
 ---
 
 ## Commandes de développement
+
+### Initialisation de backend/.env (depuis la racine du projet)
+
+```powershell
+python scripts/init_env.py        # crée backend/.env (SECRET_KEY{% if database == 'postgresql' %}, POSTGRES_PASSWORD{% endif %} générés, jamais affichés)
+```
+
+Ne jamais afficher, copier dans le code ni journaliser le contenu de `backend/.env`. Un `backend/.env`
+existant n'est jamais modifié par ce script.
 
 ### Serveurs de développement (depuis la racine du projet)
 

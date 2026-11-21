@@ -48,16 +48,22 @@ python -m venv .venv
 # Installer les dépendances
 pip install -r backend/requirements.txt
 
-# Configurer les variables d'environnement
-copy backend\.env.example backend\.env
-# Ouvrir backend\.env et remplacer SECRET_KEY par une vraie clé (voir commande ci-dessous)
+# Créer backend/.env avec des secrets générés (jamais affichés ; un .env existant n'est pas modifié)
+python scripts/init_env.py
 ```
 
-Générer une `SECRET_KEY` :
+`scripts/init_env.py` copie `backend/.env.example` en `backend/.env` et y génère `SECRET_KEY`
+{%- if database == 'postgresql' %} et `POSTGRES_PASSWORD` (repris par `DATABASE_URL`){% endif %}.
+Relancé alors que `backend/.env` existe, il ne change rien et signale seulement les secrets restés
+à leur valeur d'exemple.
+
+Méthode manuelle (alternative) : `copy backend\.env.example backend\.env`, puis remplacer dans
+`backend\.env` la valeur de `SECRET_KEY` par la clé produite par :
 ```powershell
-python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+python -c "import secrets; print(secrets.token_urlsafe(64))"
 ```
 {%- if database == 'postgresql' %}
+Remplacer aussi `POSTGRES_PASSWORD` (lettres et chiffres uniquement, sinon encoder `DATABASE_URL`).
 
 Démarrer la base PostgreSQL locale (identifiants lus dans `backend/.env`, voir
 « Base de données PostgreSQL ») et attendre qu'elle soit prête (`healthy`) :
@@ -175,12 +181,12 @@ Serveur PostgreSQL existant (sans Docker) : renseigner directement
 
 | Symptôme | Cause probable | Solution |
 |---|---|---|
-| `DATABASE_URL est obligatoire` | `backend/.env` absent ou sans `DATABASE_URL` | `copy backend\.env.example backend\.env` puis compléter |
+| `DATABASE_URL est obligatoire` | `backend/.env` absent ou sans `DATABASE_URL` | `python scripts/init_env.py` (ou méthode manuelle, voir Installation) |
 | `DATABASE_URL est invalide` | URL mal formée, caractère spécial non encodé dans le mot de passe | Format `postgresql://utilisateur:mot_de_passe@hote:port/base` ; encoder `@ : / ? # %` en `%XX` |
 | `POSTGRES_PASSWORD manquant` (Docker) | Option `--env-file backend/.env` oubliée | Relancer avec `--env-file backend/.env` |
 | `connection refused` / `Connection timed out` | Conteneur arrêté, pas encore prêt, ou port différent | `docker compose --env-file backend/.env ps` (doit afficher `healthy`) ; `Test-NetConnection 127.0.0.1 -Port 5432` (ou la valeur de `POSTGRES_PORT`) |
 | `port is already allocated` / `bind` | Port déjà utilisé (autre projet, PostgreSQL installé sur Windows) | Changer `POSTGRES_PORT` dans `backend/.env` (`DATABASE_URL` suit), puis `up -d --wait` |
-| `password authentication failed` | Identifiants changés **après** la création du volume (ils ne sont lus qu'à la première initialisation), ou un autre PostgreSQL répond sur ce port | Revenir aux identifiants d'origine, ou recréer la base de développement avec `down -v` (données perdues) ; vérifier `Get-NetTCPConnection -LocalPort 5432 -State Listen` et `Get-Service *postgres*` |
+| `password authentication failed` | Identifiants changés **après** la création du volume (ils ne sont lus qu'à la première initialisation), par exemple `backend/.env` supprimé puis recréé par `init_env.py` avec un nouveau mot de passe, ou un autre PostgreSQL répond sur ce port | Revenir aux identifiants d'origine, ou recréer la base de développement avec `down -v` (données perdues) ; vérifier `Get-NetTCPConnection -LocalPort 5432 -State Listen` et `Get-Service *postgres*` |
 | `database "…" does not exist` | `POSTGRES_DB` changé après la création du volume | Même solution que ci-dessus |
 | `permission denied to create database` (tests) | L'utilisateur ne peut pas créer la base de test `test_<base>` | L'utilisateur Docker est superutilisateur ; sur un serveur existant : `ALTER USER … CREATEDB;` |
 

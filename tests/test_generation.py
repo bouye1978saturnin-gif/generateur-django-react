@@ -18,7 +18,9 @@ pour les tests complets.
 """
 
 import ast
+import hashlib
 import html
+import importlib.util
 import json
 import os
 import re
@@ -31,6 +33,7 @@ import tempfile
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 import dj_database_url
 import jinja2
@@ -112,7 +115,7 @@ FICTIVE_DATABASE_URL = "postgresql://fictif:fictif@127.0.0.1:5432/fictif"
 
 def essential_files(package, database):
     files = [
-        ".gitignore", "README.md", "CLAUDE.md", ANSWERS_FILE, "scripts/dev.py",
+        ".gitignore", "README.md", "CLAUDE.md", ANSWERS_FILE, "scripts/dev.py", "scripts/init_env.py",
         "backend/manage.py", "backend/requirements.txt", "backend/Procfile", "backend/.env.example",
         f"backend/{package}/__init__.py", f"backend/{package}/settings.py", f"backend/{package}/urls.py",
         f"backend/{package}/wsgi.py", f"backend/{package}/asgi.py",
@@ -191,6 +194,71 @@ def backend_env(database="sqlite", database_url=None):
 def backend_python_has_psycopg():
     result = subprocess.run([BACKEND_PYTHON, "-c", "import psycopg"], capture_output=True, timeout=60)
     return result.returncode == 0
+
+
+# ── Initialisation de backend/.env (lot E1) ──────────────────────────────────
+
+INIT_ENV = "scripts/init_env.py"
+EXAMPLE_SECRETS = {"SECRET_KEY": "remplace-par-une-vraie-cle-secrete",
+                   "POSTGRES_PASSWORD": "dev-local-uniquement-a-changer"}
+# Variables qui, présentes dans l'environnement du test, masqueraient celles de backend/.env
+ENV_OVERRIDES = ("SECRET_KEY", "DATABASE_URL", "DJANGO_SETTINGS_MODULE", "POSTGRES_DB", "POSTGRES_USER",
+                 "POSTGRES_PASSWORD", "POSTGRES_PORT")
+
+
+def env_without_overrides(**extra):
+    """Environnement sans variable de configuration : seul backend/.env fait foi (sauf `extra`)."""
+    env = {k: v for k, v in os.environ.items() if k not in ENV_OVERRIDES}
+    env.update({"PYTHONDONTWRITEBYTECODE": "1", **extra})
+    return env
+
+
+def init_env_sandbox(project, destination, full_backend=False):
+    """Copie isolée du projet pour exécuter init_env.py sans toucher au projet généré partagé."""
+    ignore = shutil.ignore_patterns("__pycache__", ".env", "db.sqlite3", "staticfiles")
+    shutil.copytree(project / "scripts", destination / "scripts", ignore=ignore)
+    if full_backend:
+        shutil.copytree(project / "backend", destination / "backend", ignore=ignore)
+        if (project / "compose.yaml").is_file():
+            shutil.copy2(project / "compose.yaml", destination)
+    else:
+        (destination / "backend").mkdir(parents=True)
+        shutil.copy2(project / "backend" / ".env.example", destination / "backend")
+    return destination
+
+
+def run_init_env(root, env=None, python=None):
+    return subprocess.run([python or sys.executable, INIT_ENV], cwd=root, env=env or env_without_overrides(),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+
+
+def active_env_values(path):
+    """Valeurs brutes (sans interpolation) des lignes actives d'un fichier .env."""
+    values = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^([A-Za-z_]\w*)=(.*)$", line)
+        if match:
+            values[match.group(1)] = match.group(2)
+    return values
+
+
+def assert_not_leaked(test, secret, *outputs):
+    """Échec sans jamais reproduire le secret dans le message."""
+    test.assertTrue(len(secret) >= 20, "secret trop court pour un contrôle fiable")
+    for output in outputs:
+        test.assertFalse(secret in output, "un secret apparaît dans la sortie du script")
+
+
+def sha256(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def load_init_env_module(path):
+    """Importe une copie de init_env.py (ROOT dérivé de son emplacement : le bac à sable)."""
+    spec = importlib.util.spec_from_file_location(f"init_env_{secrets.token_hex(4)}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def assert_html_title(test, page, expected_name):
@@ -576,6 +644,307 @@ class GenerationChecks(GeneratedProjectMixin):
         for variable in set(re.findall(r"\$\{(\w+)", text)):
             self.assertIn(variable, env_values)
 
+    # ── Initialisation de backend/.env : scripts/init_env.py (lot E1) ────────
+    # Chaque test travaille dans un bac à sable : le projet généré partagé n'est jamais modifié.
+
+    def sandbox(self, full_backend=False):
+        tmp = tempfile.TemporaryDirectory(prefix="copier-init-env-")
+        self.addCleanup(tmp.cleanup)
+        return init_env_sandbox(self.project, Path(tmp.name) / "projet", full_backend)
+
+    @property
+    def expected_secrets(self):
+        return ["SECRET_KEY", "POSTGRES_PASSWORD"] if self.is_postgresql else ["SECRET_KEY"]
+
+    def test_14_init_env_first_run_creates_env(self):
+        root = self.sandbox()
+        result = run_init_env(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env_path = root / "backend" / ".env"
+        self.assertTrue(env_path.is_file())
+        self.assertEqual(sorted(p.name for p in (root / "backend").iterdir()), [".env", ".env.example"],
+                         "aucun fichier temporaire ne doit rester")
+        raw = env_path.read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), "pas de BOM")
+        self.assertNotIn(b"\r\n", raw)
+        self.assertTrue(raw.endswith(b"\n"))
+        self.assertIn(f"valeurs générées (non affichées) : {', '.join(self.expected_secrets)}.", result.stdout)
+
+        # Seules les lignes des secrets diffèrent de l'exemple
+        example_lines = (root / "backend" / ".env.example").read_text(encoding="utf-8").splitlines()
+        env_lines = raw.decode("utf-8").splitlines()
+        self.assertEqual(len(env_lines), len(example_lines))
+        changed = [e.split("=", 1)[0] for e, n in zip(example_lines, env_lines) if e != n]
+        self.assertEqual(changed, self.expected_secrets)
+
+        values = active_env_values(env_path)
+        key = values["SECRET_KEY"]
+        self.assertRegex(key, r"^[A-Za-z0-9_-]{50,}$")
+        self.assertNotEqual(key, EXAMPLE_SECRETS["SECRET_KEY"])
+        self.assertFalse(key.startswith("django-insecure-"))
+        self.assertGreaterEqual(len(set(key)), 5)  # critère du contrôle Django security.W009
+        assert_not_leaked(self, key, result.stdout, result.stderr)
+
+        if self.is_postgresql:
+            password = values["POSTGRES_PASSWORD"]
+            self.assertTrue(re.fullmatch(r"[A-Za-z0-9]{32}", password), "mot de passe : 32 lettres ou chiffres")
+            assert_not_leaked(self, password, result.stdout, result.stderr)
+            interpolated = dotenv_values(env_path)
+            config = dj_database_url.parse(interpolated["DATABASE_URL"])
+            self.assertTrue(config["PASSWORD"] == password, "DATABASE_URL doit reprendre POSTGRES_PASSWORD")
+            self.assertEqual(config["USER"], interpolated["POSTGRES_USER"])
+            self.assertEqual(config["NAME"], interpolated["POSTGRES_DB"])
+            self.assertEqual(str(config["PORT"]), interpolated["POSTGRES_PORT"])
+        else:
+            self.assertNotRegex(raw.decode("utf-8"), r"(?m)^(POSTGRES_\w+|DATABASE_URL)=",
+                                "SQLite : configuration simple, sans base externe")
+            self.assertNotIn("PostgreSQL", result.stdout)
+
+    def test_14b_init_env_second_run_changes_nothing(self):
+        root = self.sandbox()
+        self.assertEqual(run_init_env(root).returncode, 0)
+        env_path = root / "backend" / ".env"
+        before, mtime = env_path.read_bytes(), env_path.stat().st_mtime_ns
+        result = run_init_env(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("existe déjà : aucun changement", result.stdout)
+        self.assertNotIn("ATTENTION", result.stdout)
+        self.assertEqual(env_path.read_bytes(), before, "le .env existant ne doit pas changer")
+        self.assertEqual(env_path.stat().st_mtime_ns, mtime, "le .env existant ne doit pas être réécrit")
+        for name, value in active_env_values(env_path).items():
+            if name in EXAMPLE_SECRETS:
+                assert_not_leaked(self, value, result.stdout, result.stderr)
+
+    def test_14c_existing_user_env_is_preserved(self):
+        """Un .env écrit par l'utilisateur (même incomplet) est conservé octet pour octet."""
+        root = self.sandbox()
+        env_path = root / "backend" / ".env"
+        user_content = b"# reglages perso\r\nSECRET_KEY=cle-personnelle-de-l-utilisateur-0123456789\r\nAUTRE=1\r\n"
+        env_path.write_bytes(user_content)
+        result = run_init_env(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env_path.read_bytes(), user_content)
+        assert_not_leaked(self, "cle-personnelle-de-l-utilisateur-0123456789", result.stdout, result.stderr)
+        if self.is_postgresql:  # POSTGRES_PASSWORD absent alors que l'exemple le définit
+            self.assertIn("ATTENTION : POSTGRES_PASSWORD absent, vide ou à la valeur d'exemple", result.stdout)
+        else:
+            self.assertNotIn("ATTENTION", result.stdout)
+
+    def test_14d_existing_env_with_example_secrets_is_reported(self):
+        """Copie manuelle de l'exemple : signalée (noms seulement), jamais modifiée."""
+        root = self.sandbox()
+        env_path = root / "backend" / ".env"
+        shutil.copy2(root / "backend" / ".env.example", env_path)
+        before = env_path.read_bytes()
+        result = run_init_env(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(env_path.read_bytes(), before)
+        self.assertIn(f"ATTENTION : {', '.join(self.expected_secrets)} absent, vide ou à la valeur d'exemple",
+                      result.stdout)
+        for value in EXAMPLE_SECRETS.values():
+            self.assertNotIn(value, result.stdout + result.stderr, "aucune valeur affichée, même d'exemple")
+
+    def test_14e_secrets_are_unique_and_never_printed(self):
+        runs = []
+        for _ in range(2):
+            root = self.sandbox()
+            result = run_init_env(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            runs.append((active_env_values(root / "backend" / ".env"), result.stdout + result.stderr))
+        for name in self.expected_secrets:
+            first, second = runs[0][0][name], runs[1][0][name]
+            self.assertFalse(first == second, f"{name} doit être différent à chaque initialisation")
+            for _, output in runs:
+                assert_not_leaked(self, first, output)
+                assert_not_leaked(self, second, output)
+
+    def test_14f_env_is_ignored_by_generated_gitignore(self):
+        if shutil.which("git") is None:
+            self.skipTest("git introuvable")
+        root = self.sandbox()
+        shutil.copy2(self.project / ".gitignore", root)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, timeout=60)
+        result = run_init_env(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("ATTENTION", result.stdout, "backend/.env doit être ignoré : aucun avertissement")
+        ignored = subprocess.run(["git", "check-ignore", "-q", "backend/.env"], cwd=root, timeout=60)
+        self.assertEqual(ignored.returncode, 0, "backend/.env doit être ignoré par le .gitignore généré")
+        status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=root,
+                                capture_output=True, text=True, timeout=60).stdout
+        self.assertNotIn("backend/.env\n", status + "\n")
+        self.assertIn("backend/.env.example", status)
+        self.assertNotIn(".tmp", status, "aucun fichier temporaire visible par Git")
+
+    def test_14g_warns_when_env_would_be_versioned(self):
+        if shutil.which("git") is None:
+            self.skipTest("git introuvable")
+        root = self.sandbox()
+        (root / ".gitignore").write_text("node_modules/\n", encoding="utf-8")  # .env non couvert
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True, timeout=60)
+        result = run_init_env(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ATTENTION : backend/.env n'est pas ignoré par Git", result.stdout)
+
+    @unittest.skipUnless(os.name == "posix", "droits POSIX (0600) : non applicable sous Windows (ACL du profil)")
+    def test_14h_env_permissions_are_private(self):
+        root = self.sandbox()
+        self.assertEqual(run_init_env(root).returncode, 0)
+        self.assertEqual((root / "backend" / ".env").stat().st_mode & 0o777, 0o600)
+
+    def test_14i_invalid_example_writes_nothing(self):
+        cases = {
+            "exemple absent": None,
+            "SECRET_KEY absente": "DEBUG=True\n# SECRET_KEY=commentee\n",
+            "SECRET_KEY en double": "SECRET_KEY=a\nSECRET_KEY=b\n",
+        }
+        for label, content in cases.items():
+            with self.subTest(cas=label):
+                root = self.sandbox()
+                example = root / "backend" / ".env.example"
+                if content is None:
+                    example.unlink()
+                else:
+                    example.write_text(content, encoding="utf-8")
+                result = run_init_env(root)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Erreur :", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertFalse((root / "backend" / ".env").exists(), "aucun fichier ne doit être créé")
+                self.assertEqual([p.name for p in (root / "backend").iterdir() if p.name != ".env.example"], [])
+
+    def test_14j_example_with_bom_and_crlf_is_supported(self):
+        """Exemple réenregistré sous Windows (Bloc-notes, PowerShell 5.1) : BOM et CRLF."""
+        root = self.sandbox()
+        example = root / "backend" / ".env.example"
+        text = example.read_text(encoding="utf-8")
+        example.write_bytes(b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode("utf-8"))
+        result = run_init_env(root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        raw = (root / "backend" / ".env").read_bytes()
+        self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertNotIn(b"\r\n", raw)
+        self.assertEqual(sorted(active_env_values(root / "backend" / ".env")),
+                         sorted(active_env_values(self.project / "backend" / ".env.example")))
+
+    def test_14k_failed_write_leaves_no_file_and_never_deletes_existing(self):
+        """Erreur pendant l'écriture : ni .env incomplet ni fichier temporaire ; un .env existant reste intact."""
+        root = self.sandbox()
+        module = load_init_env_module(root / INIT_ENV)
+        target = root / "backend" / ".env"
+        backend_files = lambda: sorted(p.name for p in (root / "backend").iterdir())  # noqa: E731
+
+        # 1. Échec avant publication (disque plein, antivirus...) : rien n'est créé
+        with mock.patch.object(module.os, "fsync", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                module.write_new_file(target, "SECRET_KEY=x\n")
+        self.assertEqual(backend_files(), [".env.example"])
+
+        # 2. Repli sans lien physique, échec pendant l'écriture : seul le fichier créé ici est retiré
+        fsync_calls = {"n": 0}
+
+        def fsync_fails_second_time(fd):
+            fsync_calls["n"] += 1
+            if fsync_calls["n"] == 2:
+                raise OSError(28, "No space left on device")
+
+        with mock.patch.object(module.os, "link", side_effect=OSError(1, "Operation not permitted")), \
+                mock.patch.object(module.os, "fsync", side_effect=fsync_fails_second_time):
+            with self.assertRaises(OSError):
+                module.write_new_file(target, "SECRET_KEY=x\n")
+        self.assertEqual(backend_files(), [".env.example"])
+
+        # 3. Fichier existant (créé entre-temps par l'utilisateur) : jamais remplacé ni supprimé,
+        #    avec ou sans lien physique, même si l'écriture échoue
+        target.write_bytes(b"SECRET_KEY=donnees-utilisateur\n")
+        self.assertFalse(module.write_new_file(target, "SECRET_KEY=x\n"))
+        with mock.patch.object(module.os, "link", side_effect=OSError(1, "Operation not permitted")):
+            self.assertFalse(module.write_new_file(target, "SECRET_KEY=x\n"))
+        with mock.patch.object(module.os, "fsync", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                module.write_new_file(target, "SECRET_KEY=x\n")
+        self.assertEqual(target.read_bytes(), b"SECRET_KEY=donnees-utilisateur\n")
+        self.assertEqual(backend_files(), [".env", ".env.example"])
+
+        # 4. Par le script : une erreur d'écriture est signalée sans trace ni fichier
+        target.unlink()
+        with mock.patch.object(module.os, "fsync", side_effect=OSError(28, "No space left on device")), \
+                mock.patch("sys.stderr") as stderr, mock.patch("sys.argv", [INIT_ENV]):
+            self.assertEqual(module.main(), 1)
+        message = "".join(call.args[0] for call in stderr.write.call_args_list)
+        self.assertIn("écriture de backend/.env impossible", message)
+        self.assertEqual(backend_files(), [".env.example"])
+
+    def test_14l_django_reads_generated_env(self):
+        """Django démarre avec le seul backend/.env produit (aucune variable injectée par le test)."""
+        self.require_backend_driver()
+        root = self.sandbox(full_backend=True)
+        self.assertEqual(run_init_env(root).returncode, 0)
+        values = active_env_values(root / "backend" / ".env")
+        probe = ("import hashlib; from django.conf import settings as s; d = s.DATABASES['default']; "
+                 "h = lambda v: hashlib.sha256(str(v).encode()).hexdigest(); "
+                 "print('PROBE', h(s.SECRET_KEY), d['ENGINE'], h(d.get('PASSWORD', '')), "
+                 "str(d.get('PORT', '')) or '-', sep='|')")
+        result = subprocess.run([BACKEND_PYTHON, "manage.py", "shell", "-c", probe], cwd=root / "backend",
+                                env=env_without_overrides(), capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = next(l for l in result.stdout.splitlines() if l.startswith("PROBE|"))
+        key_hash, engine, password_hash, port = line.split("|")[1:]
+        self.assertEqual(key_hash, sha256(values["SECRET_KEY"]), "Django doit lire la SECRET_KEY générée")
+        if self.is_postgresql:
+            self.assertEqual(engine, "django.db.backends.postgresql")
+            self.assertEqual(password_hash, sha256(values["POSTGRES_PASSWORD"]))
+            self.assertEqual(port, "5432")
+        else:
+            self.assertEqual(engine, "django.db.backends.sqlite3")
+        check = subprocess.run([BACKEND_PYTHON, "manage.py", "check"], cwd=root / "backend",
+                               env=env_without_overrides(), capture_output=True, text=True, timeout=120)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        for name in self.expected_secrets:
+            assert_not_leaked(self, values[name], result.stdout, result.stderr, check.stdout, check.stderr)
+
+    def test_14m_limited_console_encoding_does_not_crash(self):
+        """Console sans accents (ASCII strict) : messages dégradés, jamais de plantage."""
+        root = self.sandbox()
+        result = run_init_env(root, env=env_without_overrides(PYTHONIOENCODING="ascii", PYTHONUTF8="0"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertTrue((root / "backend" / ".env").is_file())
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell"), "Windows PowerShell 5.1 : Windows uniquement")
+    def test_14n_runs_from_windows_powershell(self):
+        """Commande du README lancée par powershell.exe (5.1), deux fois : création puis conservation."""
+        root = self.sandbox()
+        python = sys.executable.replace("'", "''")
+        command = (f"& '{python}' scripts/init_env.py; if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}; "
+                   f"& '{python}' scripts/init_env.py; exit $LASTEXITCODE")
+        result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                                cwd=root, env=env_without_overrides(), capture_output=True, timeout=180)
+        output = result.stdout.decode("utf-8", "replace") + result.stderr.decode("utf-8", "replace")
+        self.assertEqual(result.returncode, 0, output)
+        self.assertNotIn("Traceback", output)
+        self.assertTrue((root / "backend" / ".env").is_file())
+        values = active_env_values(root / "backend" / ".env")
+        for name in self.expected_secrets:
+            assert_not_leaked(self, values[name], output)
+
+    def test_14o_documentation_describes_init_env(self):
+        readme = self.read("README.md")
+        self.assertIn("\npython scripts/init_env.py\n", readme)
+        self.assertIn("copy backend\\.env.example backend\\.env", readme, "méthode manuelle conservée")
+        self.assertNotIn("get_random_secret_key", readme)
+        self.assertIn("scripts/init_env.py", self.read("CLAUDE.md"))
+        self.assertIn("python scripts/init_env.py", self.read("backend/.env.example"))
+        self.assertIn("python scripts/init_env.py", self.read("scripts/dev.py"))
+        if self.is_postgresql:
+            self.assertIn("`POSTGRES_PASSWORD` (repris par `DATABASE_URL`)", readme)
+        else:
+            self.assertNotIn("POSTGRES_PASSWORD", readme)
+        result = subprocess.run([sys.executable, INIT_ENV, "--help"], cwd=self.project,
+                                capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("jamais", result.stdout)
+        self.assertFalse((self.project / "backend" / ".env").exists(), "--help ne crée rien")
+
 
 class DefaultProjectTests(GenerationChecks, unittest.TestCase):
     """Projet C : valeurs par défaut (aucune réponse fournie), SQLite."""
@@ -688,17 +1057,21 @@ class FullSuiteMixin(GeneratedProjectMixin):
         self.assertRegex(result.stderr, r"Ran \d+ tests")
         return result
 
+    def require_docker(self):
+        docker = shutil.which("docker")
+        if docker is None:
+            self.skipTest("Docker indisponible : connexion, migrations et tests Django sur PostgreSQL réel NON exécutés")
+        if subprocess.run([docker, "info"], capture_output=True, timeout=60).returncode != 0:
+            self.skipTest("Démon Docker arrêté : tests PostgreSQL réels NON exécutés")
+        return docker
+
     def start_temporary_postgres(self):
         """PostgreSQL réel via le compose.yaml généré, dans un projet Compose jetable.
 
         Identifiants aléatoires, port libre, nom de projet unique : aucune ressource existante
         n'est touchée ; conteneur et volume temporaires sont supprimés à la fin (down -v).
         """
-        docker = shutil.which("docker")
-        if docker is None:
-            self.skipTest("Docker indisponible : connexion, migrations et tests Django sur PostgreSQL réel NON exécutés")
-        if subprocess.run([docker, "info"], capture_output=True, timeout=60).returncode != 0:
-            self.skipTest("Démon Docker arrêté : tests PostgreSQL réels NON exécutés")
+        docker = self.require_docker()
         port, password = free_local_port(), secrets.token_hex(16)
         env_file = Path(self._tmp.name) / "postgres-test.env"
         env_file.write_text(f"POSTGRES_DB={self.pkg}\nPOSTGRES_USER={self.pkg}\n"
@@ -725,6 +1098,68 @@ class FullSuiteMixin(GeneratedProjectMixin):
                                    self.project / "backend", env).stdout
         self.assertIn("PostgreSQL 17", version)
         self.run_backend_suite(env)
+
+    def test_init_env_then_migrate(self):
+        """Lot E1 de bout en bout : init_env.py, puis base et Django avec le seul backend/.env.
+
+        PostgreSQL : Docker Compose (--env-file backend/.env) et Django doivent utiliser le même port
+        et les mêmes identifiants, y compris quand POSTGRES_PORT est remplacé par une variable
+        d'environnement temporaire (port libre, pour ne gêner aucun autre projet).
+        """
+        tmp = tempfile.TemporaryDirectory(prefix="copier-init-env-")
+        self.addCleanup(tmp.cleanup)
+        root = init_env_sandbox(self.project, Path(tmp.name) / "projet", full_backend=True)
+        backend = root / "backend"
+        self.run_checked([sys.executable, INIT_ENV], root, env_without_overrides())
+        values = active_env_values(backend / ".env")
+
+        if not self.is_postgresql:
+            env = env_without_overrides()
+            self.run_checked([BACKEND_PYTHON, "manage.py", "migrate", "--noinput"], backend, env)
+            self.assertTrue((backend / "db.sqlite3").is_file(), "SQLite : base créée dans backend/")
+            return
+
+        self.require_backend_driver()
+        docker = self.require_docker()
+        port = free_local_port()
+        env = env_without_overrides(POSTGRES_PORT=str(port))  # variable temporaire, prioritaire sur le .env
+        compose = [docker, "compose", "-p", f"copier-test-{secrets.token_hex(4)}",
+                   "--env-file", str(backend / ".env"), "-f", str(root / "compose.yaml")]
+
+        # Configuration effective vue par Docker Compose (sortie jamais reproduite : elle contient le mot de passe)
+        config = subprocess.run(compose + ["config", "--format", "json"], cwd=root, env=env,
+                                capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(config.returncode, 0, "docker compose config a échoué")
+        db = json.loads(config.stdout)["services"]["db"]
+        compose_env = db["environment"]
+        self.assertEqual([(p["host_ip"], str(p["published"])) for p in db["ports"]], [("127.0.0.1", str(port))])
+
+        # Configuration effective vue par Django (empreintes seulement)
+        probe = ("import hashlib; from django.conf import settings as s; d = s.DATABASES['default']; "
+                 "print('PROBE', d['HOST'], d['PORT'], d['NAME'], d['USER'], "
+                 "hashlib.sha256(d['PASSWORD'].encode()).hexdigest(), sep='|')")
+        result = self.run_checked([BACKEND_PYTHON, "manage.py", "shell", "-c", probe], backend, env)
+        line = next(l for l in result.stdout.splitlines() if l.startswith("PROBE|"))
+        host, django_port, name, user, password_hash = line.split("|")[1:]
+        self.assertEqual((host, django_port), ("127.0.0.1", str(port)), "Django et Compose : même port")
+        self.assertEqual(name, compose_env["POSTGRES_DB"])
+        self.assertEqual(user, compose_env["POSTGRES_USER"])
+        self.assertEqual(password_hash, sha256(compose_env["POSTGRES_PASSWORD"]), "même mot de passe")
+        self.assertEqual(password_hash, sha256(values["POSTGRES_PASSWORD"]), "mot de passe généré utilisé")
+
+        # Base réelle : démarrage, connexion avec ces identifiants, migrations
+        self.addCleanup(subprocess.run, compose + ["down", "-v", "--remove-orphans"],
+                        cwd=root, env=env, capture_output=True, timeout=300)
+        self.run_checked(compose + ["up", "-d", "--wait"], root, env, timeout=600)
+        state = self.run_checked(compose + ["ps", "--format", "json"], root, env).stdout
+        self.assertIn('"Health":"healthy"', state.replace(" ", ""))
+        probe = ("from django.db import connection; c = connection.cursor(); "
+                 "c.execute('SELECT current_user, current_database()'); print('PROBE', *c.fetchone(), sep='|')")
+        result = self.run_checked([BACKEND_PYTHON, "manage.py", "shell", "-c", probe], backend, env)
+        line = next(l for l in result.stdout.splitlines() if l.startswith("PROBE|"))
+        self.assertEqual(line.split("|")[1:], [values["POSTGRES_USER"], values["POSTGRES_DB"]])
+        self.run_checked([BACKEND_PYTHON, "manage.py", "migrate", "--noinput"], backend, env)
+        self.run_checked([BACKEND_PYTHON, "manage.py", "makemigrations", "--check", "--dry-run"], backend, env)
 
     def test_backend_settings_tests_without_database(self):
         """PostgreSQL : tests de réglages (SimpleTestCase) exécutables sans serveur de base."""

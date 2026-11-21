@@ -68,8 +68,8 @@ def frontend_port():
 
 def backend_process():
     if not (BACKEND / ".env").is_file() and "SECRET_KEY" not in os.environ:
-        sys.exit("backend/.env introuvable : copier backend/.env.example en backend/.env "
-                 "et renseigner SECRET_KEY (voir README.md).")
+        sys.exit("backend/.env introuvable : lancer `python scripts/init_env.py` "
+                 "(ou voir la méthode manuelle dans README.md).")
     port = django_port()
     print(f"→ Django : http://127.0.0.1:{port}/api/v1/health/")
     return [sys.executable, "manage.py", "runserver", f"127.0.0.1:{port}"], BACKEND
