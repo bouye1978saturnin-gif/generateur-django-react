@@ -93,8 +93,9 @@ print(json.dumps({
 
 
 def run_with_env(args, **overrides):
+    # Module de réglages du projet en cours (nom du package choisi à la génération)
     env = {**os.environ, **PRODUCTION_ENV, **overrides,
-           'DJANGO_SETTINGS_MODULE': 'config.settings', 'PYTHONDONTWRITEBYTECODE': '1'}
+           'DJANGO_SETTINGS_MODULE': settings.SETTINGS_MODULE, 'PYTHONDONTWRITEBYTECODE': '1'}
     return subprocess.run([sys.executable, *args], cwd=settings.BASE_DIR, env=env,
                           capture_output=True, text=True, timeout=120)
 

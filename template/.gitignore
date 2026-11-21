@@ -34,6 +34,7 @@ static_root/
 *.env.bak
 # Exception : les modèles sans valeurs réelles restent versionnés (doit rester après les règles ci-dessus)
 !.env.example
+!.env.example.jinja
 
 # Clés et certificats privés
 *.key

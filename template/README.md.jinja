@@ -1,6 +1,6 @@
-# Boilerplate React + Django
+# {{ app_display_name }}
 
-Base de départ pour applications SaaS et projets métier.
+Projet `{{ project_name }}` : application React + Django (package Django `{{ package_name }}`).
 
 **Stack :** React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT
 
@@ -23,7 +23,7 @@ Toutes les commandes s'exécutent **depuis la racine du projet** sauf indication
 
 ```powershell
 git clone <url-du-repo>
-cd boilerplate-react-django
+cd {{ project_name }}
 ```
 
 ### 2. Environnement virtuel Python
@@ -70,7 +70,7 @@ cd ..
 
 ```powershell
 cd frontend
-npm install
+npm ci
 cd ..
 ```
 
@@ -78,23 +78,42 @@ cd ..
 
 ## Lancement en développement
 
-Ouvrir **deux terminaux** depuis la racine du projet.
+Depuis la racine du projet, environnement virtuel activé :
 
 ```powershell
-# Terminal 1 — Backend Django (port 8000)
+python scripts/dev.py            # Django (port {{ django_port }}) + Vite (port {{ react_port }}) — Ctrl+C arrête les deux
+python scripts/dev.py backend    # Django seul
+python scripts/dev.py frontend   # Vite seul
+```
+
+Équivalent manuel, dans deux terminaux :
+
+```powershell
+# Terminal 1 — Backend Django
 .venv\Scripts\activate
 cd backend
-python manage.py runserver
+python manage.py runserver 127.0.0.1:{{ django_port }}
 ```
 
 ```powershell
-# Terminal 2 — Frontend React (port 5173)
+# Terminal 2 — Frontend React
 cd frontend
 npm run dev
 ```
 
-Application disponible sur `http://localhost:5173`
-API disponible sur `http://localhost:8000`
+Application disponible sur `http://localhost:{{ react_port }}`
+API disponible sur `http://127.0.0.1:{{ django_port }}` (et via le proxy Vite sur `http://localhost:{{ react_port }}/api/`)
+
+### Changer les ports
+
+Les ports choisis à la génération sont des valeurs par défaut. Pour les changer sans régénérer,
+garder ces trois réglages cohérents :
+
+| Fichier | Variable | Valeur par défaut |
+|---|---|---|
+| `backend/.env` | `DJANGO_PORT` (lu par `scripts/dev.py`) | `{{ django_port }}` |
+| `backend/.env` | `CORS_ALLOWED_ORIGINS` | `http://localhost:{{ react_port }}` |
+| `frontend/.env` (copie de `.env.example`) | `FRONTEND_PORT`, `API_PROXY_TARGET` | `{{ react_port }}`, `http://127.0.0.1:{{ django_port }}` |
 
 ---
 
@@ -167,93 +186,24 @@ Limite connue : un access token reste valide jusqu'à son expiration (15 min) ap
 
 ---
 
-## Démarrer un nouveau projet depuis ce boilerplate
+## Projet généré avec Copier
 
-Cette procédure permet de créer un nouveau projet indépendant, sans récupérer les secrets, la base de données ou les données de l'ancien projet.
+Ce projet a été généré par un modèle Copier. Les réponses données à la génération sont
+enregistrées dans `.copier-answers.yml` (à versionner, ne pas modifier à la main) :
 
-### 1. Copier le code source
+| Paramètre | Valeur |
+|---|---|
+| Nom technique | `{{ project_name }}` |
+| Nom affiché | {{ app_display_name | replace('|', '\\|') }} |
+| Package Django | `{{ package_name }}` |
+| Port Django | `{{ django_port }}` |
+| Port React | `{{ react_port }}` |
 
-```powershell
-# Copier le dossier sous un nouveau nom
-xcopy /E /I boilerplate-react-django mon-nouveau-projet
-cd mon-nouveau-projet
-```
+Le nom affiché dans l'interface est centralisé dans `frontend/src/config/app.js`
+(et dans `<title>` de `frontend/index.html`).
 
-Ou via Git (recommandé) :
-```powershell
-git clone <url-du-repo> mon-nouveau-projet
-cd mon-nouveau-projet
-# Supprimer le lien avec le dépôt d'origine
-Remove-Item -Recurse -Force .git
-git init
-```
-
-### 2. Supprimer les données de l'ancien projet
-
-```powershell
-# Supprimer la base de données (ne contient que des données de dev)
-Remove-Item backend\db.sqlite3 -ErrorAction SilentlyContinue
-
-# Supprimer les secrets (ne jamais copier un .env d'un projet à l'autre)
-Remove-Item backend\.env -ErrorAction SilentlyContinue
-```
-
-### 3. Créer un nouvel environnement virtuel
-
-```powershell
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r backend/requirements.txt
-```
-
-### 4. Configurer les secrets du nouveau projet
-
-```powershell
-copy backend\.env.example backend\.env
-```
-
-Ouvrir `backend\.env` et générer une nouvelle `SECRET_KEY` :
-```powershell
-python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
-```
-
-Coller la clé générée dans `backend\.env`.
-
-### 5. Initialiser la base de données
-
-```powershell
-cd backend
-python manage.py migrate
-python manage.py createsuperuser
-cd ..
-```
-
-### 6. Installer les dépendances frontend
-
-```powershell
-cd frontend
-npm install
-cd ..
-```
-
-### 7. Adapter le nom du projet (optionnel)
-
-| Fichier | Champ à modifier |
-|---------|-----------------|
-| `frontend/index.html` | `<title>` |
-| `frontend/package.json` | `"name"` |
-| `README.md` | Titre et description |
-| `CLAUDE.md` | Titre |
-
-### 8. Lancer le projet
-
-```powershell
-# Terminal 1
-.venv\Scripts\activate && cd backend && python manage.py runserver
-
-# Terminal 2
-cd frontend && npm run dev
-```
+Le projet est indépendant : aucun secret, base de données ni environnement n'a été copié.
+Chaque installation crée sa propre `SECRET_KEY` (voir « Installation »).
 
 ---
 
@@ -294,7 +244,7 @@ python manage.py collectstatic --noinput
 
 ```bash
 cd backend
-gunicorn config.wsgi --workers 2 --bind 0.0.0.0:8000
+gunicorn {{ package_name }}.wsgi --workers 2 --bind 0.0.0.0:8000
 ```
 
 ### Builder le frontend
@@ -343,7 +293,7 @@ vérifier l'en-tête `X-Forwarded-For` réellement reçu avant de régler `DRF_N
 
 Le fichier `backend/Procfile` est préconfiguré :
 ```
-web: python manage.py collectstatic --noinput && gunicorn config.wsgi --workers 2 --bind 0.0.0.0:$PORT
+web: python manage.py collectstatic --noinput && gunicorn {{ package_name }}.wsgi --workers 2 --bind 0.0.0.0:$PORT
 ```
 
 - `collectstatic` est lancé au démarrage, dans le conteneur qui sert l'application : avec `DEBUG=False`,
@@ -394,11 +344,14 @@ import Spinner from './components/ui/Spinner'
 ## Structure du projet
 
 ```
-boilerplate-react-django/
+{{ project_name }}/
 ├── .gitignore
+├── .copier-answers.yml         Réponses de génération Copier
 ├── .venv/                      Environnement virtuel Python (non versionné)
 ├── CLAUDE.md                   Règles du projet pour Claude Code
 ├── README.md
+├── scripts/
+│   └── dev.py                  Lancement des serveurs de développement
 │
 ├── backend/
 │   ├── .env                    Secrets locaux (non versionné)
@@ -409,15 +362,16 @@ boilerplate-react-django/
 │   ├── accounts/               Auth : modèle User, serializers, vues, tests
 │   │   └── migrations/
 │   ├── core/                   Health check
-│   └── config/                 Settings, URLs, WSGI
+│   └── {{ package_name }}/{{ ' ' * ([24 - (package_name | length) - 1, 1] | max) }}Settings, URLs, WSGI
 │
 └── frontend/
-    ├── .env.example
+    ├── .env.example            Ports de développement (FRONTEND_PORT, API_PROXY_TARGET)
     ├── index.html
     ├── package.json
     ├── vite.config.js
     └── src/
         ├── api/                Client Axios + fonctions auth
+        ├── config/app.js       Nom affiché de l'application
         ├── components/ui/      Design system (Button, Input, Alert, Badge, Card, Spinner)
         ├── features/auth/      AuthContext (login, register, logout)
         ├── hooks/              useAuth

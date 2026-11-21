@@ -23,6 +23,12 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 - `_exclude` remplace la liste par défaut de Copier : en conserver les entrées.
 - Toute modification de `template/` doit garder `package.json` et `package-lock.json` cohérents.
 - Tester dans un dossier temporaire, jamais dans le dépôt.
+- Un nouveau fichier de modèle doit être visible par Git (`git check-ignore --no-index -v <fichier>`
+  ne doit rien afficher) : Copier ignore silencieusement les fichiers ignorés. Les `.env.example.jinja`
+  bénéficient d'une exception dans les trois `.gitignore`.
+- Ports : toute valeur liée à `django_port` / `react_port` doit rester cohérente entre `vite.config.js`,
+  `frontend/.env.example`, `backend/.env.example`, `settings.py` (CORS) et `scripts/dev.py`.
+- Le nom affiché passe par `src/config/app.js` (`tojson`) et `index.html` (`| e`) : toujours échapper.
 
 ## Commandes
 

@@ -1,0 +1,140 @@
+#!/usr/bin/env python
+"""Lance les serveurs de développement du projet.
+
+À exécuter depuis la racine du projet, environnement virtuel Python activé :
+
+    python scripts/dev.py            # Django + Vite (Ctrl+C arrête les deux)
+    python scripts/dev.py backend    # Django seul
+    python scripts/dev.py frontend   # Vite seul
+
+Ports :
+- Django : variable d'environnement DJANGO_PORT, sinon DJANGO_PORT dans backend/.env,
+  sinon {{ django_port }}. Équivaut à `python manage.py runserver 127.0.0.1:<port>`.
+- Vite : géré par frontend/vite.config.js (FRONTEND_PORT dans frontend/.env, sinon {{ react_port }}).
+
+Ce script n'utilise que la bibliothèque standard et ne modifie aucun fichier.
+"""
+
+import argparse
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BACKEND = ROOT / "backend"
+FRONTEND = ROOT / "frontend"
+
+DEFAULT_DJANGO_PORT = "{{ django_port }}"
+DEFAULT_FRONTEND_PORT = "{{ react_port }}"
+
+
+def read_env_value(path, key):
+    """Valeur de `key` dans un fichier .env simple (KEY=valeur), ou None."""
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, value = line.split("=", 1)
+        if name.strip() == key:
+            return value.strip().strip("\"'")
+    return None
+
+
+def checked_port(name, value):
+    if not value.isdigit() or not 1024 <= int(value) <= 65535:
+        sys.exit(f"{name} invalide : {value!r} (attendu : un port entre 1024 et 65535)")
+    return value
+
+
+def django_port():
+    value = (os.environ.get("DJANGO_PORT")
+             or read_env_value(BACKEND / ".env", "DJANGO_PORT")
+             or DEFAULT_DJANGO_PORT)
+    return checked_port("DJANGO_PORT", value)
+
+
+def frontend_port():
+    value = (os.environ.get("FRONTEND_PORT")
+             or read_env_value(FRONTEND / ".env", "FRONTEND_PORT")
+             or DEFAULT_FRONTEND_PORT)
+    return checked_port("FRONTEND_PORT", value)
+
+
+def backend_process():
+    if not (BACKEND / ".env").is_file() and "SECRET_KEY" not in os.environ:
+        sys.exit("backend/.env introuvable : copier backend/.env.example en backend/.env "
+                 "et renseigner SECRET_KEY (voir README.md).")
+    port = django_port()
+    print(f"→ Django : http://127.0.0.1:{port}/api/v1/health/")
+    return [sys.executable, "manage.py", "runserver", f"127.0.0.1:{port}"], BACKEND
+
+
+def frontend_process():
+    npm = shutil.which("npm")
+    if npm is None:
+        sys.exit("npm introuvable : installer Node.js (voir README.md).")
+    if not (FRONTEND / "node_modules").is_dir():
+        sys.exit("frontend/node_modules introuvable : lancer `npm ci` dans frontend/.")
+    print(f"→ Application : http://localhost:{frontend_port()}")
+    return [npm, "run", "dev"], FRONTEND
+
+
+def start(command, cwd):
+    options = {"cwd": cwd}
+    if os.name != "nt":
+        options["start_new_session"] = True  # permet d'arrêter le processus et ses enfants
+    return subprocess.Popen(command, **options)
+
+
+def stop(process):
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        # npm lance node dans un sous-processus : arrêter tout l'arbre
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Serveurs de développement Django et Vite.")
+    parser.add_argument("target", nargs="?", choices=["all", "backend", "frontend"], default="all")
+    target = parser.parse_args().target
+
+    specs = []
+    if target in ("all", "backend"):
+        specs.append(backend_process())
+    if target in ("all", "frontend"):
+        specs.append(frontend_process())
+
+    processes = [start(command, cwd) for command, cwd in specs]
+    exit_code = 0
+    try:
+        # Si un serveur s'arrête (erreur, port occupé...), on arrête l'autre
+        while all(process.poll() is None for process in processes):
+            time.sleep(0.5)
+        exit_code = next(process.returncode for process in processes if process.poll() is not None)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for process in processes:
+            stop(process)
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

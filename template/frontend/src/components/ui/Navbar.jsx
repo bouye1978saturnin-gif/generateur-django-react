@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { LogOut, LayoutDashboard } from 'lucide-react'
 import { useAuth } from '../../features/auth/AuthContext'
+import { APP_NAME } from '../../config/app'
 
 export default function Navbar() {
   const { isAuthenticated, logout } = useAuth()
@@ -10,7 +11,7 @@ export default function Navbar() {
       <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
         <Link to="/" className="flex items-center gap-2 font-semibold text-gray-900">
           <LayoutDashboard size={20} />
-          Boilerplate
+          {APP_NAME}
         </Link>
 
         <nav className="flex items-center gap-4">

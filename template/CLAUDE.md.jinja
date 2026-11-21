@@ -1,4 +1,4 @@
-# CLAUDE.md — Règles du projet boilerplate-react-django
+# CLAUDE.md — Règles du projet {{ project_name }} ({{ app_display_name }})
 
 ## Stack technique
 
@@ -12,13 +12,15 @@
 ## Structure du projet
 
 ```
-boilerplate-react-django/
+{{ project_name }}/
 ├── .gitignore
+├── .copier-answers.yml         Réponses de génération Copier (ne pas modifier à la main)
 ├── .venv/                      Environnement virtuel Python (ne pas versionner)
+├── scripts/dev.py              Lancement des serveurs de développement
 ├── backend/
 │   ├── accounts/               Auth : modèle User personnalisé, serializers, vues, tests
 │   ├── core/                   Endpoint de santé et utilitaires communs
-│   ├── config/                 Settings, URLs, WSGI/ASGI
+│   ├── {{ package_name }}/{{ ' ' * ([24 - (package_name | length) - 1, 1] | max) }}Settings, URLs, WSGI/ASGI
 │   ├── .env                    Variables d'environnement (ne pas versionner)
 │   ├── .env.example            Template des variables d'environnement
 │   ├── Procfile                Déploiement Gunicorn
@@ -78,6 +80,8 @@ boilerplate-react-django/
 - `@import "tailwindcss"` dans `index.css` suffit
 - Tous les appels API passent par `src/api/client.js` (jamais d'`axios` direct)
 - Routes protégées via `ProtectedRoute` dans `AppRouter.jsx`
+- Nom affiché de l'application : `APP_NAME` dans `src/config/app.js` (ne pas l'écrire en dur ailleurs ;
+  seul `<title>` dans `index.html` le répète)
 - Utiliser les composants du design system (`Button`, `Input`, `Alert`…) plutôt que des classes Tailwind ad hoc
 
 ### Base de données
@@ -94,7 +98,7 @@ Ces fichiers sont stables et fonctionnels. Les modifier sans raison précise ris
 | Fichier | Raison |
 |---------|--------|
 | `accounts/migrations/0001_initial.py` | Migration initiale du modèle User — ne jamais supprimer |
-| `config/settings.py` | Configuration centrale — modifier via `.env` autant que possible |
+| `{{ package_name }}/settings.py` | Configuration centrale — modifier via `.env` autant que possible |
 | `src/api/client.js` | Gère le refresh token et la queue des requêtes — logique fragile, couverte par `client.test.js` |
 | `src/features/auth/AuthContext.jsx` | État global d'authentification — toute modification impacte toute l'app |
 | `src/features/auth/session.js` | Fin de session (déconnexion + nettoyage local même en cas d'erreur) |
@@ -105,12 +109,23 @@ Ces fichiers sont stables et fonctionnels. Les modifier sans raison précise ris
 
 ## Commandes de développement
 
+### Serveurs de développement (depuis la racine du projet)
+
+```powershell
+.venv\Scripts\activate
+python scripts/dev.py             # Django (port {{ django_port }}) + Vite (port {{ react_port }})
+python scripts/dev.py backend     # Django seul ; python scripts/dev.py frontend : Vite seul
+```
+
+Ports : `DJANGO_PORT` et `CORS_ALLOWED_ORIGINS` dans `backend/.env`, `FRONTEND_PORT` et
+`API_PROXY_TARGET` dans `frontend/.env` — à garder cohérents.
+
 ### Backend (depuis la racine du projet)
 
 ```powershell
 .venv\Scripts\activate
 cd backend
-python manage.py runserver        # Lancer le serveur (port 8000)
+python manage.py runserver 127.0.0.1:{{ django_port }}  # Lancer le serveur seul
 python manage.py check            # Vérifier la configuration
 python manage.py migrate          # Appliquer les migrations
 python manage.py makemigrations   # Créer de nouvelles migrations
@@ -122,7 +137,7 @@ python manage.py makemigrations --check --dry-run  # Vérifier qu'aucune migrati
 ### Frontend (depuis le dossier frontend/)
 
 ```powershell
-npm run dev      # Serveur de développement (port 5173)
+npm run dev      # Serveur de développement (port {{ react_port }})
 npm test         # Tests du client API et de la session (node:test, sans dépendance)
 npm run build    # Build de production
 npm run lint     # Vérification du code (oxlint)
@@ -165,7 +180,7 @@ cd backend
 python manage.py startapp projects
 ```
 
-Enregistrer dans `config/settings.py` :
+Enregistrer dans `{{ package_name }}/settings.py` :
 ```python
 INSTALLED_APPS = [
     ...
@@ -238,7 +253,7 @@ urlpatterns = [
 ```
 
 ```python
-# backend/config/urls.py — ajouter :
+# backend/{{ package_name }}/urls.py — ajouter :
 path("api/v1/projects/", include("projects.urls")),
 ```
 

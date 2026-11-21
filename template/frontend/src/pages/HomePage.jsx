@@ -1,14 +1,15 @@
 import { Link } from 'react-router-dom'
 import Button from '../components/ui/Button'
 import Badge from '../components/ui/Badge'
+import { APP_NAME } from '../config/app'
 
 export default function HomePage() {
   return (
     <div className="py-20 text-center">
-      <Badge variant="primary" className="mb-4">Boilerplate v1.0</Badge>
+      <Badge variant="primary" className="mb-4">React + Django</Badge>
 
       <h1 className="text-4xl font-bold tracking-tight text-gray-900 sm:text-5xl">
-        React + Django
+        {APP_NAME}
       </h1>
       <p className="mx-auto mt-4 max-w-xl text-lg text-gray-500">
         Base de départ pour vos projets SaaS et applications métier.
