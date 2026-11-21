@@ -3,6 +3,11 @@
 Projet `{{ project_name }}` : application React + Django (package Django `{{ package_name }}`).
 
 **Stack :** React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT
+{%- if database == 'postgresql' %}
+· PostgreSQL 17 (Docker Compose en développement)
+{%- else %}
+· SQLite
+{%- endif %}
 
 ---
 
@@ -12,6 +17,10 @@ Projet `{{ project_name }}` : application React + Django (package Django `{{ pac
 - Node.js 20+
 - npm 10+
 - Git
+{%- if database == 'postgresql' %}
+- Docker Desktop (ou Docker Engine) avec **Docker Compose v2** (`docker compose version`) pour la base
+  PostgreSQL locale — ou un serveur PostgreSQL 14+ existant (voir « Base de données PostgreSQL »)
+{%- endif %}
 
 ---
 
@@ -48,6 +57,15 @@ Générer une `SECRET_KEY` :
 ```powershell
 python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
 ```
+{%- if database == 'postgresql' %}
+
+Démarrer la base PostgreSQL locale (identifiants lus dans `backend/.env`, voir
+« Base de données PostgreSQL ») et attendre qu'elle soit prête (`healthy`) :
+
+```powershell
+docker compose --env-file backend/.env up -d --wait
+```
+{%- endif %}
 
 ```powershell
 # Appliquer les migrations
@@ -117,29 +135,95 @@ garder ces trois réglages cohérents :
 
 ---
 
-## Vérifications et tests
+## Base de données
+{%- if database == 'postgresql' %} PostgreSQL
+
+Django se connecte uniquement via `DATABASE_URL` (fichier `backend/.env`). Sans elle, ou si elle est
+invalide, Django s'arrête avec un message explicite (`ImproperlyConfigured`) qui n'affiche jamais l'URL.
+
+En développement, `compose.yaml` fournit **PostgreSQL 17** (version maintenue jusqu'en novembre 2029),
+accessible seulement depuis cette machine (`127.0.0.1`), avec un volume persistant et un healthcheck.
+Les identifiants (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT`) sont définis
+une seule fois dans `backend/.env` et repris par `DATABASE_URL` : Docker et Django restent cohérents.
+Les valeurs de `backend/.env.example` sont des exemples locaux, **jamais** à réutiliser en production.
+
+Toutes les commandes `docker compose` se lancent depuis la racine du projet, avec `--env-file backend/.env` :
 
 ```powershell
-# Vérifier la configuration Django
-cd backend && python manage.py check
+docker compose --env-file backend/.env up -d --wait   # démarrer et attendre l'état « healthy »
+docker compose --env-file backend/.env ps             # état et santé du conteneur
+docker compose --env-file backend/.env logs db --tail 50
+docker compose --env-file backend/.env stop           # arrêter (données conservées)
+docker compose --env-file backend/.env start          # redémarrer
+docker compose --env-file backend/.env down           # supprimer le conteneur (données conservées)
+docker compose --env-file backend/.env down -v        # supprimer AUSSI le volume : données perdues
+```
 
-# Vérifier qu'aucune migration n'est en attente
-cd backend && python manage.py makemigrations --check --dry-run
+Vérifier la connexion depuis Django :
 
-# Lancer les tests backend (authentification, autorisations, limitation de débit, réglages)
-cd backend && python manage.py test
+```powershell
+cd backend
+python manage.py shell -c "from django.db import connection; connection.ensure_connection(); print('Connexion PostgreSQL OK :', connection.settings_dict['NAME'])"
+python manage.py migrate
+cd ..
+```
 
-# Lancer les tests frontend (client API, renouvellement JWT, déconnexion) — node:test, sans dépendance
-cd frontend && npm test
+Serveur PostgreSQL existant (sans Docker) : renseigner directement
+`DATABASE_URL=postgresql://utilisateur:mot_de_passe@hote:5432/base` dans `backend/.env`.
 
-# Linter frontend
-cd frontend && npm run lint
+### Diagnostic PostgreSQL
 
-# Build de production frontend
-cd frontend && npm run build
+| Symptôme | Cause probable | Solution |
+|---|---|---|
+| `DATABASE_URL est obligatoire` | `backend/.env` absent ou sans `DATABASE_URL` | `copy backend\.env.example backend\.env` puis compléter |
+| `DATABASE_URL est invalide` | URL mal formée, caractère spécial non encodé dans le mot de passe | Format `postgresql://utilisateur:mot_de_passe@hote:port/base` ; encoder `@ : / ? # %` en `%XX` |
+| `POSTGRES_PASSWORD manquant` (Docker) | Option `--env-file backend/.env` oubliée | Relancer avec `--env-file backend/.env` |
+| `connection refused` / `Connection timed out` | Conteneur arrêté, pas encore prêt, ou port différent | `docker compose --env-file backend/.env ps` (doit afficher `healthy`) ; `Test-NetConnection 127.0.0.1 -Port 5432` (ou la valeur de `POSTGRES_PORT`) |
+| `port is already allocated` / `bind` | Port déjà utilisé (autre projet, PostgreSQL installé sur Windows) | Changer `POSTGRES_PORT` dans `backend/.env` (`DATABASE_URL` suit), puis `up -d --wait` |
+| `password authentication failed` | Identifiants changés **après** la création du volume (ils ne sont lus qu'à la première initialisation), ou un autre PostgreSQL répond sur ce port | Revenir aux identifiants d'origine, ou recréer la base de développement avec `down -v` (données perdues) ; vérifier `Get-NetTCPConnection -LocalPort 5432 -State Listen` et `Get-Service *postgres*` |
+| `database "…" does not exist` | `POSTGRES_DB` changé après la création du volume | Même solution que ci-dessus |
+| `permission denied to create database` (tests) | L'utilisateur ne peut pas créer la base de test `test_<base>` | L'utilisateur Docker est superutilisateur ; sur un serveur existant : `ALTER USER … CREATEDB;` |
+
+Console SQL dans le conteneur (adapter utilisateur et base si `backend/.env` a été modifié) :
+
+```powershell
+docker compose --env-file backend/.env exec db psql -U {{ package_name }} -d {{ package_name }}
+```
+{%- else %} SQLite
+
+La base est le fichier `backend/db.sqlite3`, créé par `python manage.py migrate`. Aucun serveur ni
+Docker n'est nécessaire ; le fichier est ignoré par Git. Pour repartir d'une base vide en développement,
+arrêter Django, supprimer `backend/db.sqlite3` puis relancer `python manage.py migrate`.
+
+Pour utiliser PostgreSQL en production, définir `DATABASE_URL=postgresql://...` et installer
+`psycopg[binary]` (ligne commentée dans `backend/requirements.txt`). Pour un projet PostgreSQL complet
+(Docker Compose, validation de `DATABASE_URL`), générer le projet avec l'option `database=postgresql`.
+{%- endif %}
+
+---
+
+## Vérifications et tests
+
+Depuis la racine du projet, environnement virtuel activé :
+
+```powershell
+cd backend
+python manage.py check                              # configuration Django
+python manage.py makemigrations --check --dry-run   # aucune migration en attente
+python manage.py test                               # tests backend (auth, autorisations, débit, réglages)
+cd ..\frontend
+npm test                                            # tests frontend (client API, JWT, déconnexion)
+npm run lint                                        # linter
+npm run build                                       # build de production
+cd ..
 ```
 
 Les tests de réglages lancent de courts processus Django avec des variables fictives : ils ne lisent ni ne modifient `backend/.env`.
+{%- if database == 'postgresql' %}
+
+Les tests backend utilisent PostgreSQL : la base doit être démarrée (`docker compose --env-file backend/.env up -d --wait`).
+Django crée puis supprime une base temporaire `test_<base>`.
+{%- endif %}
 
 ---
 
@@ -198,6 +282,7 @@ enregistrées dans `.copier-answers.yml` (à versionner, ne pas modifier à la m
 | Package Django | `{{ package_name }}` |
 | Port Django | `{{ django_port }}` |
 | Port React | `{{ react_port }}` |
+| Base de données | `{{ database }}` |
 
 Le nom affiché dans l'interface est centralisé dans `frontend/src/config/app.js`
 (et dans `<title>` de `frontend/index.html`).
@@ -232,8 +317,11 @@ source .venv/bin/activate  # Linux/Mac
 # ou : .venv\Scripts\activate  # Windows
 
 pip install -r backend/requirements.txt
-# Pour PostgreSQL : décommenter psycopg2 dans requirements.txt puis :
-# pip install psycopg2==2.9.10
+{%- if database == 'postgresql' %}
+# psycopg (pilote PostgreSQL) est déjà inclus. DATABASE_URL : base de production, jamais la base Docker locale.
+{%- else %}
+# Pour PostgreSQL : décommenter psycopg[binary] dans requirements.txt avant l'installation
+{%- endif %}
 
 cd backend
 python manage.py migrate
@@ -349,6 +437,9 @@ import Spinner from './components/ui/Spinner'
 ├── .copier-answers.yml         Réponses de génération Copier
 ├── .venv/                      Environnement virtuel Python (non versionné)
 ├── CLAUDE.md                   Règles du projet pour Claude Code
+{%- if database == 'postgresql' %}
+├── compose.yaml                PostgreSQL 17 local (développement uniquement)
+{%- endif %}
 ├── README.md
 ├── scripts/
 │   └── dev.py                  Lancement des serveurs de développement

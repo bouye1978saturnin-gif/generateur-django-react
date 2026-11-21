@@ -4,7 +4,11 @@
 
 - **Backend** : Python 3.11, Django 5.2, DRF, Simple JWT, django-cors-headers
 - **Frontend** : React 19, Vite 8, Tailwind CSS 4, React Router, Axios, Lucide React
-- **Base de données** : SQLite (dev), PostgreSQL (prod)
+{%- if database == 'postgresql' %}
+- **Base de données** : PostgreSQL (psycopg 3) via `DATABASE_URL` obligatoire ; PostgreSQL 17 local par `compose.yaml`
+{%- else %}
+- **Base de données** : SQLite (dev), PostgreSQL possible en production via `DATABASE_URL`
+{%- endif %}
 - **Linter frontend** : oxlint
 
 ---
@@ -16,6 +20,9 @@
 ├── .gitignore
 ├── .copier-answers.yml         Réponses de génération Copier (ne pas modifier à la main)
 ├── .venv/                      Environnement virtuel Python (ne pas versionner)
+{%- if database == 'postgresql' %}
+├── compose.yaml                PostgreSQL 17 local (développement uniquement)
+{%- endif %}
 ├── scripts/dev.py              Lancement des serveurs de développement
 ├── backend/
 │   ├── accounts/               Auth : modèle User personnalisé, serializers, vues, tests
@@ -66,7 +73,12 @@
 | `DRF_NUM_PROXIES` | `0` | Proxys de confiance pour l'IP client ; à mesurer avant de changer |
 | `SECURE_HSTS_PRELOAD` | `False` | Activation explicite seulement |
 | `DJANGO_ADMIN_PATH` | `admin` | Lettres, chiffres, `-`, `_` ; ni `api` ni `static` |
+{%- if database == 'postgresql' %}
+| `DATABASE_URL` | — (obligatoire) | `postgresql://…` ; erreur explicite si absente, invalide ou non PostgreSQL |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` | voir `.env.example` | Base Docker locale uniquement ; reprises par `DATABASE_URL` |
+{%- else %}
 | `DATABASE_URL` | vide (SQLite) | PostgreSQL en production |
+{%- endif %}
 
 ### Backend Django
 - `AUTH_USER_MODEL = "accounts.User"` — ne jamais modifier après la première migration
@@ -88,6 +100,11 @@
 - Ne jamais supprimer les migrations
 - Ne jamais modifier `AUTH_USER_MODEL` après la première migration
 - Ne jamais lancer de reset de migrations sans accord explicite
+{%- if database == 'postgresql' %}
+- Ne jamais écrire d'identifiant PostgreSQL réel dans le code, `compose.yaml` ou `.env.example`
+- Ne jamais lancer `docker compose … down -v` sans accord explicite : supprime les données locales
+- Ne jamais afficher ni journaliser `DATABASE_URL` (elle contient le mot de passe)
+{%- endif %}
 
 ---
 
@@ -119,6 +136,18 @@ python scripts/dev.py backend     # Django seul ; python scripts/dev.py frontend
 
 Ports : `DJANGO_PORT` et `CORS_ALLOWED_ORIGINS` dans `backend/.env`, `FRONTEND_PORT` et
 `API_PROXY_TARGET` dans `frontend/.env` — à garder cohérents.
+{%- if database == 'postgresql' %}
+
+### PostgreSQL local (depuis la racine du projet)
+
+```powershell
+docker compose --env-file backend/.env up -d --wait   # démarrer (avant migrate, runserver, test)
+docker compose --env-file backend/.env ps             # état (healthy)
+docker compose --env-file backend/.env stop           # arrêter (données conservées)
+```
+
+Diagnostic de connexion : section « Diagnostic PostgreSQL » du README.
+{%- endif %}
 
 ### Backend (depuis la racine du projet)
 
@@ -359,8 +388,8 @@ import ProjectsPage from '../pages/ProjectsPage'
 ### 10. Vérifier lint et build
 
 ```powershell
-cd frontend && npm run lint && npm run build
-cd backend && python manage.py check
+cd frontend ; npm run lint ; npm run build
+cd ..\backend ; python manage.py check ; cd ..
 ```
 
 ---

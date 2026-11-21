@@ -1,0 +1,83 @@
+"""Configuration PostgreSQL : DATABASE_URL obligatoire, validée, sans fuite du mot de passe.
+
+Ces tests lisent les réglages dans des processus Django séparés et ne se connectent jamais
+à la base : ils passent sans serveur PostgreSQL.
+"""
+
+import json
+
+from django.test import SimpleTestCase
+
+from core.tests import run_with_env
+
+DATABASE_PROBE = """
+import json, django
+django.setup()
+from django.conf import settings as s
+db = s.DATABASES['default']
+print(json.dumps({
+    'engine': db['ENGINE'],
+    'name': db['NAME'],
+    'user': db['USER'],
+    'host': db['HOST'],
+    'port': db['PORT'],
+    'conn_max_age': db['CONN_MAX_AGE'],
+    'conn_health_checks': db['CONN_HEALTH_CHECKS'],
+    'password_is_decoded': db['PASSWORD'] == 'mot@de:passe/fictif',
+}))
+"""
+
+FICTIVE_SECRET = 'SecretFictifQuiNeDoitPasFuiter'
+
+
+class PostgreSQLSettingsTests(SimpleTestCase):
+
+    def probe(self, database_url):
+        return run_with_env(['-c', DATABASE_PROBE], DATABASE_URL=database_url)
+
+    def assert_refused(self, database_url, expected_message):
+        result = self.probe(database_url)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ImproperlyConfigured', result.stderr)
+        self.assertIn(expected_message, result.stderr)
+        self.assertNotIn(FICTIVE_SECRET, result.stderr + result.stdout)
+
+    def test_valid_url_configures_postgresql(self):
+        result = self.probe('postgresql://appli:mot%40de%3Apasse%2Ffictif@127.0.0.1:5433/ma_base')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(values['engine'], 'django.db.backends.postgresql')
+        self.assertEqual(values['name'], 'ma_base')
+        self.assertEqual(values['user'], 'appli')
+        self.assertEqual(values['host'], '127.0.0.1')
+        self.assertEqual(values['port'], 5433)
+        self.assertEqual(values['conn_max_age'], 600)
+        self.assertTrue(values['conn_health_checks'])
+        self.assertTrue(values['password_is_decoded'], 'les caractères encodés en %XX doivent être décodés')
+
+    def test_postgres_scheme_alias_is_accepted(self):
+        result = self.probe('postgres://appli:fictif@127.0.0.1:5432/ma_base')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_missing_database_url_is_refused(self):
+        for value in ('', '   '):
+            with self.subTest(value=value):
+                self.assert_refused(value, 'DATABASE_URL est obligatoire')
+
+    def test_malformed_url_is_refused_without_leaking_password(self):
+        self.assert_refused(f'postgresql://appli:{FICTIVE_SECRET}@127.0.0.1:port/base',
+                            'DATABASE_URL est invalide')
+
+    def test_unknown_scheme_is_refused_without_leaking_password(self):
+        self.assert_refused(f'inconnu://appli:{FICTIVE_SECRET}@127.0.0.1:5432/base',
+                            'DATABASE_URL est invalide')
+
+    def test_other_database_engines_are_refused(self):
+        for value in ('sqlite:///db.sqlite3', f'mysql://appli:{FICTIVE_SECRET}@127.0.0.1:3306/base'):
+            with self.subTest(value=value.split(':')[0]):
+                # Sans accent : l'encodage de stderr du processus enfant varie selon la plateforme
+                self.assert_refused(value, 'une base PostgreSQL')
+
+    def test_database_name_is_required(self):
+        self.assert_refused(f'postgresql://appli:{FICTIVE_SECRET}@127.0.0.1:5432/',
+                            'DATABASE_URL doit indiquer le nom de la base')

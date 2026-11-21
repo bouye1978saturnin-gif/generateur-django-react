@@ -43,6 +43,11 @@ class HealthCheckTests(APITestCase):
 # Les réglages sont lus au démarrage : chaque cas est vérifié dans un processus Django neuf.
 # Toutes les variables sont fixées explicitement pour que le .env local n'influence pas les tests.
 
+# Projet PostgreSQL : DATABASE_URL est obligatoire. Les sondes de réglages ne se connectent jamais
+# à la base : une URL fictive suffit. Projet SQLite : vide, la base SQLite par défaut s'applique.
+USES_POSTGRESQL = settings.DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql'
+PROBE_DATABASE_URL = 'postgresql://sonde:sonde-fictive@127.0.0.1:5432/sonde' if USES_POSTGRESQL else ''
+
 PRODUCTION_ENV = {
     'SECRET_KEY': 'cle-factice-pour-tests-de-reglages',
     'DEBUG': 'False',
@@ -53,7 +58,7 @@ PRODUCTION_ENV = {
     'SECURE_HSTS_PRELOAD': 'False',
     'DJANGO_ADMIN_PATH': '',
     'DRF_NUM_PROXIES': '0',
-    'DATABASE_URL': '',
+    'DATABASE_URL': PROBE_DATABASE_URL,
 }
 
 SETTINGS_PROBE = """

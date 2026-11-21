@@ -95,6 +95,36 @@ TEMPLATES = [
 WSGI_APPLICATION = "{{ package_name }}.wsgi.application"
 
 # ── Base de données ───────────────────────────────────────────────────────────
+{% if database == 'postgresql' -%}
+# PostgreSQL, configuré uniquement par DATABASE_URL (voir backend/.env.example et compose.yaml) :
+#   postgresql://utilisateur:mot_de_passe@hôte:port/base
+# Les caractères spéciaux du mot de passe (@ : / ? # %) doivent être encodés en %XX.
+# Les messages d'erreur ne reprennent jamais l'URL : elle contient le mot de passe.
+
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+
+if not DATABASE_URL:
+    raise ImproperlyConfigured(
+        "DATABASE_URL est obligatoire (PostgreSQL) : la définir dans backend/.env "
+        "à partir de backend/.env.example."
+    )
+
+try:
+    _default_database = dj_database_url.parse(DATABASE_URL, conn_max_age=600, conn_health_checks=True)
+except ValueError:
+    # Schéma inconnu ou URL mal formée ; `from None` évite d'afficher l'erreur d'origine
+    raise ImproperlyConfigured(
+        "DATABASE_URL est invalide : format attendu "
+        "postgresql://utilisateur:mot_de_passe@hôte:port/base (caractères spéciaux encodés en %XX)."
+    ) from None
+
+if _default_database["ENGINE"] != "django.db.backends.postgresql":
+    raise ImproperlyConfigured("DATABASE_URL doit désigner une base PostgreSQL (schéma postgresql://).")
+if not _default_database.get("NAME"):
+    raise ImproperlyConfigured("DATABASE_URL doit indiquer le nom de la base (…/nom_de_la_base).")
+
+DATABASES = {"default": _default_database}
+{%- else -%}
 # En production : définir DATABASE_URL dans .env (ex: postgresql://user:pass@host/db)
 # En développement : SQLite utilisé par défaut
 
@@ -109,6 +139,7 @@ else:
             "NAME": BASE_DIR / "db.sqlite3",
         }
     }
+{%- endif %}
 
 # ── Validation des mots de passe ──────────────────────────────────────────────
 

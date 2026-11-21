@@ -29,6 +29,16 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 - Ports : toute valeur liée à `django_port` / `react_port` doit rester cohérente entre `vite.config.js`,
   `frontend/.env.example`, `backend/.env.example`, `settings.py` (CORS) et `scripts/dev.py`.
 - Le nom affiché passe par `src/config/app.js` (`tojson`) et `index.html` (`| e`) : toujours échapper.
+- Base de données : SQLite reste le défaut et ne doit dépendre ni de Docker ni de psycopg. Le bloc SQLite
+  de `settings.py` est figé par un test (rétrocompatibilité).
+- PostgreSQL : identifiants uniquement dans `backend/.env` (`POSTGRES_*` + `DATABASE_URL` interpolée) ;
+  jamais de mot de passe dans `compose.yaml` ; port publié sur `127.0.0.1` seulement ; aucun message
+  d'erreur ne doit reprendre `DATABASE_URL`.
+- Fichiers conditionnels : nom rendu vide ⇒ fichier non généré (`{% if database == 'postgresql' %}…{% endif %}`).
+- Documentation générée : commandes compatibles Windows PowerShell 5.1 (pas de `&&`).
+- Tests PostgreSQL : `GENERATOR_BACKEND_PYTHON` (interpréteur avec psycopg) ; tests sur base réelle
+  seulement si Docker est disponible, sinon ignorés avec un message explicite — ne jamais les présenter
+  comme exécutés.
 
 ## Commandes
 

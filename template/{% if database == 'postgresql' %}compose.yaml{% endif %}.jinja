@@ -1,0 +1,41 @@
+# Base PostgreSQL locale de DÉVELOPPEMENT pour {{ project_name }} — non destinée à la production.
+#
+# PostgreSQL 17 (version majeure maintenue jusqu'en novembre 2029 ; Django 5.2 accepte 14 et plus).
+# Identifiants et port lus dans backend/.env (mêmes valeurs que DATABASE_URL) :
+#
+#   docker compose --env-file backend/.env up -d --wait   # démarrer et attendre « healthy »
+#   docker compose --env-file backend/.env ps             # état et santé
+#   docker compose --env-file backend/.env logs db        # journaux
+#   docker compose --env-file backend/.env stop           # arrêter (données conservées)
+#   docker compose --env-file backend/.env down           # supprimer le conteneur (données conservées)
+#   docker compose --env-file backend/.env down -v        # supprimer AUSSI les données (irréversible)
+#
+# Aucun conteneur Django ni React : ils tournent en local (python scripts/dev.py).
+
+name: {{ project_name }}
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      # Obligatoires : aucun mot de passe n'est écrit dans ce fichier
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB manquant - lancer docker compose --env-file backend/.env}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER manquant - lancer docker compose --env-file backend/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD manquant - lancer docker compose --env-file backend/.env}
+    ports:
+      # Accessible uniquement depuis cette machine (127.0.0.1), pas depuis le réseau
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ : variable lue dans le conteneur, pas par Docker Compose
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  # Volume nommé {{ project_name }}_pgdata : données conservées entre les redémarrages
+  pgdata:

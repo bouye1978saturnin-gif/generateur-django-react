@@ -1,6 +1,6 @@
 # Générateur de projets React + Django — configuration Copier
 #
-# Lot C : noms et ports personnalisables. Base de données : SQLite (PostgreSQL au lot D).
+# Lot D : noms, ports et base de données (SQLite par défaut, ou PostgreSQL avec Docker Compose).
 
 _min_copier_version: "9.4"
 
@@ -130,4 +130,18 @@ react_port:
     Port entre 1024 et 65535 (les ports inférieurs à 1024 sont réservés).
     {%- elif react_port == django_port -%}
     Le port React doit être différent du port Django ({{ django_port }}).
+    {%- endif -%}
+
+database:
+  type: str
+  help: "Base de données du projet"
+  choices:
+    "SQLite : fichier local, aucun serveur à installer": sqlite
+    "PostgreSQL : DATABASE_URL obligatoire, compose.yaml fourni pour le développement": postgresql
+  default: sqlite
+  # Les choix sont déjà imposés par Copier ; ce validateur protège aussi les réponses
+  # passées en ligne de commande (-d database=...) ou relues depuis .copier-answers.yml.
+  validator: >-
+    {%- if database not in ['sqlite', 'postgresql'] -%}
+    Valeurs acceptées : sqlite ou postgresql.
     {%- endif -%}
