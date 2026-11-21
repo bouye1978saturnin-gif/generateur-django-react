@@ -1,0 +1,52 @@
+# Générateur de projets React + Django — configuration Copier
+#
+# Lot B : modèle minimal, sans question. Le projet généré reproduit le boilerplate actuel
+# (nom, package Django « config », ports 8000/5173, SQLite).
+# Les questions (noms, ports, base de données) arrivent aux lots suivants.
+
+_min_copier_version: "9.4"
+
+# Le code du projet généré vit dans template/ ; la racine contient l'outillage du générateur.
+_subdirectory: template
+
+# Seuls les fichiers suffixés .jinja sont rendus : les autres (JSX, Python, JSON...)
+# sont copiés à l'identique, ce qui protège les syntaxes {{ }} et {% %} de React et Django.
+_templates_suffix: .jinja
+
+# Réponses enregistrées dans le projet généré, pour permettre `copier update`.
+_answers_file: .copier-answers.yml
+
+# Seconde barrière après le .gitignore (Copier ne copie que les fichiers visibles par Git).
+# Cette liste remplace celle par défaut de Copier : les entrées par défaut sont reprises.
+_exclude:
+  # Valeurs par défaut de Copier
+  - "copier.yaml"
+  - "copier.yml"
+  - "~*"
+  - "*.py[co]"
+  - "__pycache__"
+  - ".git"
+  - ".DS_Store"
+  - ".svn"
+  # Secrets et données locales : jamais dans un projet généré
+  - ".env"
+  - "*.env"
+  - ".env.local"
+  - ".env.*.local"
+  - "db.sqlite3"
+  - "db.sqlite3-journal"
+  - "*.key"
+  - "*.pem"
+  # Environnements, dépendances et artefacts de build
+  - ".venv"
+  - ".venv_*"
+  - "venv"
+  - "node_modules"
+  - "dist"
+  - "staticfiles"
+  - "media"
+  - ".vite"
+  - ".pytest_cache"
+  - ".coverage"
+  - "htmlcov"
+  - "*.log"

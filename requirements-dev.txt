@@ -1,0 +1,2 @@
+# Outillage du générateur (pas du projet généré : voir template/backend/requirements.txt)
+copier==9.19.1
