@@ -71,3 +71,4 @@ htmlcov/
 
 # OS Windows
 desktop.ini
+.venv_old/

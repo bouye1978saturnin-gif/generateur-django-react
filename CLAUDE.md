@@ -12,7 +12,7 @@
 ## Structure du projet
 
 ```
-boilerplace-react-django/
+boilerplate-react-django/
 ├── .gitignore
 ├── .venv/                      Environnement virtuel Python (ne pas versionner)
 ├── backend/

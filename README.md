@@ -23,7 +23,7 @@ Toutes les commandes s'exécutent **depuis la racine du projet** sauf indication
 
 ```powershell
 git clone <url-du-repo>
-cd boilerplace-react-django
+cd boilerplate-react-django
 ```
 
 ### 2. Environnement virtuel Python
@@ -175,7 +175,7 @@ Cette procédure permet de créer un nouveau projet indépendant, sans récupér
 
 ```powershell
 # Copier le dossier sous un nouveau nom
-xcopy /E /I boilerplace-react-django mon-nouveau-projet
+xcopy /E /I boilerplate-react-django mon-nouveau-projet
 cd mon-nouveau-projet
 ```
 
@@ -394,7 +394,7 @@ import Spinner from './components/ui/Spinner'
 ## Structure du projet
 
 ```
-boilerplace-react-django/
+boilerplate-react-django/
 ├── .gitignore
 ├── .venv/                      Environnement virtuel Python (non versionné)
 ├── CLAUDE.md                   Règles du projet pour Claude Code
