@@ -116,7 +116,7 @@ FICTIVE_DATABASE_URL = "postgresql://fictif:fictif@127.0.0.1:5432/fictif"
 def essential_files(package, database):
     files = [
         ".gitignore", ".gitattributes", "README.md", "CLAUDE.md", ANSWERS_FILE, "scripts/dev.py",
-        "scripts/init_env.py",
+        "scripts/init_env.py", "scripts/check_update.py",
         "backend/manage.py", "backend/requirements.txt", "backend/Procfile", "backend/.env.example",
         f"backend/{package}/__init__.py", f"backend/{package}/settings.py", f"backend/{package}/urls.py",
         f"backend/{package}/wsgi.py", f"backend/{package}/asgi.py",
