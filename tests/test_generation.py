@@ -817,6 +817,9 @@ class GenerationChecks(GeneratedProjectMixin):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(env_path.read_bytes(), user_content)
         assert_not_leaked(self, "cle-personnelle-de-l-utilisateur-0123456789", result.stdout, result.stderr)
+        # E2.5 : variables du modèle absentes signalées par leur nom, sans écriture (fichier inchangé ci-dessus)
+        self.assertIn("Variables du modèle absentes de backend/.env : DEBUG, ALLOWED_HOSTS", result.stdout)
+        self.assertIn("--add-missing", result.stdout)
         if self.is_postgresql:  # POSTGRES_PASSWORD absent alors que l'exemple le définit
             self.assertIn("ATTENTION : POSTGRES_PASSWORD absent, vide ou à la valeur d'exemple", result.stdout)
         else:

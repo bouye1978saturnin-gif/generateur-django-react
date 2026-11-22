@@ -39,6 +39,7 @@ SKIPPED_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "
 MIGRATION_PATH = re.compile(r"(^|/)migrations/[^/]+\.py$")
 CONFLICT_START = re.compile(rb"^<{7}(?: |$)", re.MULTILINE)
 CONFLICT_END = re.compile(rb"^>{7}(?: |$)", re.MULTILINE)
+ENV_KEY = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 CREDENTIALS = re.compile(r"(\b[a-z][a-z0-9+.-]*://)[^\s/@:]+:[^\s/@]+@", re.IGNORECASE)
 MAX_SCANNED_BYTES = 5 * 1024 * 1024
 
@@ -288,6 +289,41 @@ def check_lock(report, ref, previous, current):
         report.add(OK, f"Verrou {LOCK_KEY} cohérent ({lock})")
 
 
+def env_keys(path):
+    """Noms des variables actives d'un fichier .env (les valeurs ne sont jamais conservées)."""
+    keys = []
+    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        match = ENV_KEY.match(line)
+        if match and match.group(1) not in keys:
+            keys.append(match.group(1))
+    return keys
+
+
+def check_env(report):
+    """Variables des .env.example absentes des .env (noms seulement ; frontend : signalement seul)."""
+    for folder in ("backend", "frontend"):
+        example, env = ROOT / folder / ".env.example", ROOT / folder / ".env"
+        if not example.is_file():
+            continue
+        if not env.is_file():
+            if folder == "backend":
+                report.add(INFO, "backend/.env absent", action="Le créer : python scripts/init_env.py")
+            continue  # frontend/.env est facultatif
+        try:
+            expected, present = env_keys(example), env_keys(env)
+        except OSError as error:
+            report.add(WARNING, f"{folder}/.env illisible ({type(error).__name__})")
+            continue
+        missing = [key for key in expected if key not in present]
+        if missing:
+            action = ("Les ajouter sans modifier les valeurs existantes : python scripts/init_env.py --add-missing "
+                      "(les variables sensibles ou factices restent à renseigner à la main : voir sa sortie)."
+                      if folder == "backend" else "Les ajouter à la main dans frontend/.env (voir frontend/.env.example).")
+            report.add(WARNING, f"Variables de {folder}/.env.example absentes de {folder}/.env", missing, action)
+        else:
+            report.add(OK, f"{folder}/.env contient toutes les variables de l'exemple")
+
+
 def check_django(report, python):
     if not (BACKEND / "manage.py").is_file():
         report.incomplete = True
@@ -385,6 +421,7 @@ def main():
         check_rej_files(report)
         check_migrations(report, args.ref)
         check_answers(report, args.ref)
+        check_env(report)
         if args.skip_django:
             report.incomplete = True
             report.add(WARNING, f"{INCOMPLETE} migrations Django non vérifiées (--skip-django)")

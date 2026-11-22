@@ -78,10 +78,11 @@ class DiagnosticMixin:
             assert_not_leaked(self, secret, output)
         return result.returncode, output
 
-    def init_env(self, project):
-        result = subprocess.run([sys.executable, "scripts/init_env.py"], cwd=project, env=env_without_overrides(),
-                                capture_output=True, text=True, encoding="utf-8")
+    def init_env(self, project, *args):
+        result = subprocess.run([sys.executable, "scripts/init_env.py", *args], cwd=project,
+                                env=env_without_overrides(), capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout + result.stderr
 
 
 # ── Scénarios E2.2 : projet sain, mise à jour normale, conflit, paramètres structurants ──
@@ -103,16 +104,37 @@ class UpdateDiagnosticChecks(DiagnosticMixin, UpdateChecks):
         self.assertFalse(list(project.rglob("__pycache__")), "aucun fichier .pyc ne doit être écrit")
 
     def test_normal_update_is_ok(self):
+        """Mise à jour normale (E2.2) ; la v1.1.0 ajoute NOUVELLE_OPTION à l'exemple (E2.5)."""
         project = self.new_project("normale")
         self.customize(project)
         self.create_local_files(project)
+        env_before = (project / "backend" / ".env").read_text(encoding="utf-8").splitlines()
         self.update(project)
         code, output = self.diagnose(project)
-        self.assertEqual(code, EXIT_OK, output)
+        self.assertEqual(code, EXIT_WARNING, output)
         self.assertIn("v1.0.0 -> v1.1.0", output)
         self.assertIn("[INFO] Nouvelles migrations à relire avant `migrate`", output)
         self.assertIn("backend/accounts/migrations/0002_v110.py", output)
         self.assertNotIn(INCOMPLETE, output, "diagnostic Django complet")
+        self.assertIn("[AVERTISSEMENT] Variables de backend/.env.example absentes de backend/.env", output)
+        self.assertIn("    - NOUVELLE_OPTION", output)
+        self.assertIn("python scripts/init_env.py --add-missing", output)
+
+        # E2.5 : ajout des variables manquantes, valeurs existantes intactes, puis diagnostic vert
+        added = self.init_env(project, "--add-missing")
+        self.assertIn("variables ajoutées : NOUVELLE_OPTION", added)
+        env_after = (project / "backend" / ".env").read_text(encoding="utf-8").splitlines()
+        position = 0  # les lignes d'origine forment une sous-séquence du résultat : rien de modifié ni déplacé
+        for line in env_after:
+            if position < len(env_before) and line == env_before[position]:
+                position += 1
+        self.assertEqual(position, len(env_before), "toutes les lignes existantes conservées, dans le même ordre")
+        self.assertIn("NOUVELLE_OPTION=valeur-par-defaut", env_after)
+        for secret in self.secrets(project):
+            assert_not_leaked(self, secret, added)
+        code, output = self.diagnose(project)
+        self.assertEqual(code, EXIT_OK, output)
+        self.assertIn("[OK] backend/.env contient toutes les variables de l'exemple", output)
 
     def test_inline_conflict_is_an_error(self):
         project = self.new_project("conflit")
@@ -176,6 +198,7 @@ class UpdateDiagnosticChecks(DiagnosticMixin, UpdateChecks):
         # 2. Première mise à jour de cet ancien projet : verrou créé avec les valeurs d'origine
         self.update(old)
         self.assertIn(f"structure_lock: {self.lock}", (old / ANSWERS_FILE).read_text(encoding="utf-8"))
+        self.init_env(old, "--add-missing")  # nouvelle variable de la v1.1.0 (E2.5)
         code, output = self.diagnose(old)
         self.assertEqual(code, EXIT_OK, output)
         self.assertIn("[INFO] Verrou structure_lock créé par cette mise à jour", output)
