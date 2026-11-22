@@ -2,7 +2,7 @@
 #
 # Lot D : noms, ports et base de données (SQLite par défaut, ou PostgreSQL avec Docker Compose).
 
-_min_copier_version: "9.4"
+_min_copier_version: "9.19.1"
 
 # Le code du projet généré vit dans template/ ; la racine contient l'outillage du générateur.
 _subdirectory: template
@@ -13,6 +13,18 @@ _templates_suffix: .jinja
 
 # Réponses enregistrées dans le projet généré, pour permettre `copier update`.
 _answers_file: .copier-answers.yml
+
+# Lot E2.4-B — protection des paramètres structurants (project_name, package_name, database)
+# pendant `copier update` / `copier recopy`, AVANT toute écriture :
+#   1. structure_lock (question non posée, enregistrée à la génération) : référence normale ;
+#   2. repli pour les projets générés sans verrou (v0.4.0, v0.5.0) : anciennes réponses lues dans
+#      le fichier de réponses du projet. Lu uniquement si le verrou est absent ET que Copier écrit
+#      dans un projet existant (_copier_conf.overwrite) : jamais lors d'une génération neuve.
+#   3. si une valeur d'origine devrait exister mais est introuvable, la valeur par défaut devient
+#      UNSET : Copier s'arrête (« Question … is required ») au lieu de choisir une valeur.
+# Aucune fonctionnalité « unsafe » (pas de --trust) : le fichier lu est dans le projet.
+_external_data:
+  previous: "{{ _copier_conf.answers_file }}"
 
 # Seconde barrière après le .gitignore (Copier ne copie que les fichiers visibles par Git).
 # Cette liste remplace celle par défaut de Copier : les entrées par défaut sont reprises.
@@ -55,7 +67,8 @@ _exclude:
 project_name:
   type: str
   help: "Nom technique du projet : minuscules, chiffres et tirets (ex. gestion-stock)"
-  default: mon-projet
+  # Valeur d'origine attendue (verrou, ou projet existant) : pas de valeur par défaut (UNSET)
+  default: "{% if structure_lock is defined or (_copier_conf.overwrite and (_external_data.previous or {}).get('_src_path')) %}{{ UNSET }}{% else %}mon-projet{% endif %}"
   validator: >-
     {%- if not (project_name | regex_search('^[a-z][a-z0-9]*(-[a-z0-9]+)*$')) -%}
     Minuscules, chiffres et tirets simples ; commence par une lettre, ne finit pas par un tiret.
@@ -65,6 +78,14 @@ project_name:
          'com1', 'com2', 'com3', 'com4', 'com5', 'com6', 'com7', 'com8', 'com9',
          'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'] -%}
     « {{ project_name }} » est un nom réservé (npm ou Windows).
+    {%- elif structure_lock is defined and (structure_lock | string).split('|') | length != 3 -%}
+    structure_lock illisible dans .copier-answers.yml (attendu : projet|package|base) : opération refusée.
+    {%- elif structure_lock is defined and (structure_lock | string).split('|')[0] != project_name -%}
+    project_name est figé à « {{ (structure_lock | string).split('|')[0] }} » depuis la génération (structure_lock) : changement refusé.
+    {%- elif structure_lock is not defined and _copier_conf.overwrite and (_external_data.previous or {}).get('_src_path') and (_external_data.previous or {}).get('project_name') is none -%}
+    Valeur d'origine de project_name introuvable dans .copier-answers.yml : opération refusée.
+    {%- elif structure_lock is not defined and _copier_conf.overwrite and (_external_data.previous or {}).get('project_name') not in (none, project_name) -%}
+    project_name est figé à « {{ _external_data.previous['project_name'] }} » pour ce projet : changement refusé.
     {%- endif -%}
 
 app_display_name:
@@ -85,7 +106,7 @@ app_display_name:
 package_name:
   type: str
   help: "Package Python du projet Django (settings, urls, wsgi) : identifiant en minuscules (ex. gestion_stock)"
-  default: "{{ project_name | replace('-', '_') }}"
+  default: "{% if structure_lock is defined or (_copier_conf.overwrite and (_external_data.previous or {}).get('_src_path')) %}{{ UNSET }}{% else %}{{ project_name | replace('-', '_') }}{% endif %}"
   validator: >-
     {%- if not (package_name | regex_search('^[a-z][a-z0-9_]*$')) -%}
     Identifiant Python en minuscules : lettres, chiffres et _ ; commence par une lettre.
@@ -110,6 +131,14 @@ package_name:
          'tokenize', 'traceback', 'types', 'typing', 'unittest', 'uuid', 'warnings', 'weakref',
          'xml', 'zipfile', 'zoneinfo'] -%}
     « {{ package_name }} » masquerait un module de la bibliothèque standard Python.
+    {%- elif structure_lock is defined and (structure_lock | string).split('|') | length != 3 -%}
+    structure_lock illisible dans .copier-answers.yml (attendu : projet|package|base) : opération refusée.
+    {%- elif structure_lock is defined and (structure_lock | string).split('|')[1] != package_name -%}
+    package_name est figé à « {{ (structure_lock | string).split('|')[1] }} » depuis la génération (structure_lock) : changement refusé.
+    {%- elif structure_lock is not defined and _copier_conf.overwrite and (_external_data.previous or {}).get('_src_path') and (_external_data.previous or {}).get('package_name') is none -%}
+    Valeur d'origine de package_name introuvable dans .copier-answers.yml : opération refusée.
+    {%- elif structure_lock is not defined and _copier_conf.overwrite and (_external_data.previous or {}).get('package_name') not in (none, package_name) -%}
+    package_name est figé à « {{ _external_data.previous['package_name'] }} » pour ce projet : changement refusé.
     {%- endif -%}
 
 django_port:
@@ -138,10 +167,26 @@ database:
   choices:
     "SQLite : fichier local, aucun serveur à installer": sqlite
     "PostgreSQL : DATABASE_URL obligatoire, compose.yaml fourni pour le développement": postgresql
-  default: sqlite
+  default: "{% if structure_lock is defined or (_copier_conf.overwrite and (_external_data.previous or {}).get('_src_path')) %}{{ UNSET }}{% else %}sqlite{% endif %}"
   # Les choix sont déjà imposés par Copier ; ce validateur protège aussi les réponses
   # passées en ligne de commande (-d database=...) ou relues depuis .copier-answers.yml.
   validator: >-
     {%- if database not in ['sqlite', 'postgresql'] -%}
     Valeurs acceptées : sqlite ou postgresql.
+    {%- elif structure_lock is defined and (structure_lock | string).split('|') | length != 3 -%}
+    structure_lock illisible dans .copier-answers.yml (attendu : projet|package|base) : opération refusée.
+    {%- elif structure_lock is defined and (structure_lock | string).split('|')[2] != database -%}
+    database est figé à « {{ (structure_lock | string).split('|')[2] }} » depuis la génération (structure_lock) : changement refusé.
+    {%- elif structure_lock is not defined and _copier_conf.overwrite and (_external_data.previous or {}).get('_src_path') and (_external_data.previous or {}).get('database') is none -%}
+    Valeur d'origine de database introuvable dans .copier-answers.yml : opération refusée.
+    {%- elif structure_lock is not defined and _copier_conf.overwrite and (_external_data.previous or {}).get('database') not in (none, database) -%}
+    database est figé à « {{ _external_data.previous['database'] }} » pour ce projet : changement refusé.
     {%- endif -%}
+
+# Verrou des paramètres structurants : calculé et enregistré à la génération, jamais demandé.
+# Ne pas supprimer ni rendre interactive cette question (voir CLAUDE.md, règles du générateur).
+structure_lock:
+  type: str
+  help: "Paramètres structurants figés à la génération (project_name|package_name|database) — ne pas modifier"
+  ask: false
+  default: "{{ project_name }}|{{ package_name }}|{{ database }}"

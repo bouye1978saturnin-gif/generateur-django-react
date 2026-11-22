@@ -35,6 +35,11 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
   jamais de mot de passe dans `compose.yaml` ; port publié sur `127.0.0.1` seulement ; aucun message
   d'erreur ne doit reprendre `DATABASE_URL`.
 - Fichiers conditionnels : nom rendu vide ⇒ fichier non généré (`{% if database == 'postgresql' %}…{% endif %}`).
+- Paramètres structurants (`project_name`, `package_name`, `database`) : figés après la génération. Ne jamais
+  supprimer ni rendre interactive la question `structure_lock` (`ask: false`, jamais `when`), ni retirer
+  `_external_data.previous` (protection des projets générés sans verrou), ni les conditions de leurs validateurs
+  et la valeur par défaut `UNSET` (aucun choix silencieux) : tout changement via `copier update`/`recopy` est
+  refusé avant écriture. Aucune fonctionnalité « unsafe » (`_tasks`, `_migrations`) : pas de `--trust`.
 - Documentation générée : commandes compatibles Windows PowerShell 5.1 (pas de `&&`).
 - Tests PostgreSQL : `GENERATOR_BACKEND_PYTHON` (interpréteur avec psycopg) ; tests sur base réelle
   seulement si Docker est disponible, sinon ignorés avec un message explicite — ne jamais les présenter

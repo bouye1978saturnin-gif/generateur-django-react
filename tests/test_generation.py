@@ -658,6 +658,12 @@ class GenerationChecks(GeneratedProjectMixin):
         self.assertIn("_commit", answers)
         self.assertEqual(answers["_src_path"], str(REPO_ROOT))  # chemin passé à Copier (URL Git en distribution)
 
+    def test_12b_structure_lock_is_recorded(self):
+        """Lot E2.4-B : verrou des paramètres structurants enregistré à la génération (jamais demandé)."""
+        answers = yaml.safe_load(self.read(ANSWERS_FILE))
+        expected = "|".join(self.EXPECTED[key] for key in ("project_name", "package_name", "database"))
+        self.assertEqual(answers["structure_lock"], expected)
+
     # ── Base de données ──────────────────────────────────────────────────────
 
     def test_13_database_choice_is_applied(self):

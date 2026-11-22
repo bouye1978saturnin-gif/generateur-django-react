@@ -20,7 +20,8 @@ import unittest
 from pathlib import Path
 
 from test_generation import (
-    BACKEND_PYTHON, COPIER_CLI, ENV_OVERRIDES, PROJECT_B, TEMPLATE_DIR, assert_not_leaked, copier_data_args,
+    ANSWERS_FILE, BACKEND_PYTHON, COPIER_CLI, ENV_OVERRIDES, PROJECT_B, TEMPLATE_DIR, assert_not_leaked,
+    copier_data_args,
     env_without_overrides, load_init_env_module,
 )
 from test_update import UpdateChecks, V11_VIEWS, append_text, tree_digest
@@ -127,18 +128,99 @@ class UpdateDiagnosticChecks(DiagnosticMixin, UpdateChecks):
         self.assertNotIn(V11_VIEWS, output, "le contenu des fichiers n'est jamais affiché")
         self.assertIn("(code 2)", output)
 
+    # ── Paramètres structurants et verrou structure_lock (E2.4-B) ────────────
+
+    @property
+    def other_database(self):
+        return "sqlite" if self.EXPECTED["database"] == "postgresql" else "postgresql"
+
+    @property
+    def lock(self):
+        return f"{self.EXPECTED['project_name']}|{self.pkg}|{self.EXPECTED['database']}"
+
+    def edit_answers(self, project, old, new, commit=False):
+        path = project / ANSWERS_FILE
+        text = path.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new, 1), encoding="utf-8", newline="\n")
+        if commit:
+            self.git(project, "commit", "-q", "-am", "modification manuelle des réponses")
+
     def test_structural_answers_change_is_an_error(self):
+        """`-d` est désormais refusé par Copier ; une modification manuelle reste détectée après coup."""
         project = self.new_project("structure")
         self.init_env(project)
-        other_database = "sqlite" if self.EXPECTED["database"] == "postgresql" else "postgresql"
-        result = self.copier(project, "update", "--skip-answered", "--defaults",
-                             "-d", f"database={other_database}", "-d", "package_name=autre_nom")
-        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        refused = self.copier(project, "update", "--skip-answered", "--defaults",
+                              "-d", f"database={self.other_database}", "-d", "package_name=autre_nom")
+        self.assertNotEqual(refused.returncode, 0, "Copier doit refuser avant écriture (E2.4-B)")
+        self.assertEqual(self.git(project, "status", "--porcelain").stdout, "")
+        self.edit_answers(project, f"database: {self.EXPECTED['database']}", f"database: {self.other_database}")
+        self.edit_answers(project, f"package_name: {self.pkg}", "package_name: autre_nom")
         code, output = self.diagnose(project)
         self.assertEqual(code, EXIT_ERROR, output)
         self.assertIn("[ERREUR] Paramètres structurants modifiés ou absents", output)
-        self.assertIn(f"database : {self.EXPECTED['database']} -> {other_database}", output)
+        self.assertIn(f"database : {self.EXPECTED['database']} -> {self.other_database}", output)
         self.assertIn(f"package_name : {self.pkg} -> autre_nom", output)
+        self.assertIn("[ERREUR] Verrou structure_lock incohérent avec les réponses", output)
+
+    def test_structure_lock_situations(self):
+        """Ancien projet sans verrou, verrou créé, supprimé, incohérent, illisible, modifié (contournement)."""
+        # 1. Ancien projet (verrou absent de la référence et de la copie de travail) : information
+        old = self.new_project("sans-verrou")
+        self.init_env(old)
+        self.edit_answers(old, f"structure_lock: {self.lock}\n", "", commit=True)
+        code, output = self.diagnose(old)
+        self.assertEqual(code, EXIT_OK, output)
+        self.assertIn("[INFO] Projet sans verrou structure_lock (généré avant cette protection)", output)
+
+        # 2. Première mise à jour de cet ancien projet : verrou créé avec les valeurs d'origine
+        self.update(old)
+        self.assertIn(f"structure_lock: {self.lock}", (old / ANSWERS_FILE).read_text(encoding="utf-8"))
+        code, output = self.diagnose(old)
+        self.assertEqual(code, EXIT_OK, output)
+        self.assertIn("[INFO] Verrou structure_lock créé par cette mise à jour", output)
+
+        project = self.new_project("verrou")
+        self.init_env(project)
+        code, output = self.diagnose(project)
+        self.assertEqual(code, EXIT_OK, output)
+        self.assertIn(f"[OK] Verrou structure_lock cohérent ({self.lock})", output)
+
+        # 3. Verrou supprimé de la copie de travail
+        self.edit_answers(project, f"structure_lock: {self.lock}\n", "")
+        code, output = self.diagnose(project)
+        self.assertEqual(code, EXIT_ERROR, output)
+        self.assertIn("[ERREUR] Verrou structure_lock supprimé de .copier-answers.yml", output)
+        self.git(project, "checkout", "--", ANSWERS_FILE)
+
+        # 4. Verrou illisible
+        self.edit_answers(project, f"structure_lock: {self.lock}", "structure_lock: illisible")
+        code, output = self.diagnose(project)
+        self.assertEqual(code, EXIT_ERROR, output)
+        self.assertIn("[ERREUR] Verrou structure_lock illisible", output)
+        self.assertIn("[ERREUR] Verrou structure_lock modifié depuis HEAD", output)
+        self.git(project, "checkout", "--", ANSWERS_FILE)
+
+        # 5. Verrou incohérent, même déjà validé dans Git (référence = état actuel)
+        self.edit_answers(project, f"database: {self.EXPECTED['database']}", f"database: {self.other_database}",
+                          commit=True)
+        code, output = self.diagnose(project)
+        self.assertEqual(code, EXIT_ERROR, output)
+        self.assertIn("[ERREUR] Verrou structure_lock incohérent avec les réponses", output)
+        self.assertNotIn("modifié depuis", output)
+
+        # 6. Contournement délibéré : Copier l'accepte, le diagnostic le signale
+        bypass = self.new_project("contournement")
+        self.init_env(bypass)
+        new_lock = f"{self.EXPECTED['project_name']}|{self.pkg}|{self.other_database}"
+        result = self.copier(bypass, "update", "--skip-answered", "--defaults",
+                             "-d", f"structure_lock={new_lock}", "-d", f"database={self.other_database}")
+        self.assertEqual(result.returncode, 0, "contournement délibéré : accepté par Copier (limite documentée)")
+        code, output = self.diagnose(bypass)
+        self.assertEqual(code, EXIT_ERROR, output)
+        self.assertIn("[ERREUR] Verrou structure_lock modifié depuis HEAD (contournement de la protection)", output)
+        self.assertIn(f"{self.lock} -> {new_lock}", output)
+        self.assertIn("[ERREUR] Paramètres structurants modifiés ou absents", output)
 
     def test_diagnostic_impossible_without_git_or_reference(self):
         project = self.new_project("reference")

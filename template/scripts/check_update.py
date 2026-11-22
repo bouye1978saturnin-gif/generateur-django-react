@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
 ANSWERS_FILE = ".copier-answers.yml"
 STRUCTURAL_ANSWERS = ("project_name", "package_name", "database")
+LOCK_KEY = "structure_lock"  # project_name|package_name|database, enregistré à la génération
 SKIPPED_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "staticfiles"}
 MIGRATION_PATH = re.compile(r"(^|/)migrations/[^/]+\.py$")
 CONFLICT_START = re.compile(rb"^<{7}(?: |$)", re.MULTILINE)
@@ -233,6 +234,7 @@ def check_answers(report, ref):
     else:
         report.add(OK, "Paramètres structurants inchangés (" + ", ".join(
             f"{key}={current[key]}" for key in STRUCTURAL_ANSWERS) + ")")
+    check_lock(report, ref, previous, current)
     package = current.get("package_name")
     if package and not (BACKEND / package / "settings.py").is_file():
         report.add(ERROR, f"Package Django introuvable : backend/{package}/settings.py",
@@ -242,6 +244,48 @@ def check_answers(report, ref):
         report.add(WARNING, f"compose.yaml incohérent avec database={database}",
                    action="Vérifier que la mise à jour n'a pas ajouté ou retiré compose.yaml par erreur.")
     return current
+
+
+def lock_of(answers):
+    """Verrou attendu pour ces réponses."""
+    return "|".join(answers.get(key, "") for key in STRUCTURAL_ANSWERS)
+
+
+def check_lock(report, ref, previous, current):
+    """Verrou structure_lock : absent (ancien projet), créé, supprimé, incohérent ou modifié."""
+    lock = current.get(LOCK_KEY)
+    old_lock = previous.get(LOCK_KEY) if previous is not None else None
+    restore = f"Restaurer .copier-answers.yml depuis Git (`git show {ref}:{ANSWERS_FILE}`), puis relancer la mise à jour."
+    if lock is None:
+        if old_lock is not None:
+            report.add(ERROR, f"Verrou {LOCK_KEY} supprimé de {ANSWERS_FILE}", [f"{ref} : {old_lock}"], restore)
+        else:
+            report.add(INFO, f"Projet sans verrou {LOCK_KEY} (généré avant cette protection)",
+                       ["Copier compare aux anciennes réponses ; la prochaine mise à jour vers une version "
+                        "récente du générateur ajoutera le verrou."])
+        return
+    problems = 0
+    if len(lock.split("|")) != 3:
+        problems += 1
+        report.add(ERROR, f"Verrou {LOCK_KEY} illisible (attendu : projet|package|base)", [lock], restore)
+    elif lock != lock_of(current):
+        problems += 1
+        report.add(ERROR, f"Verrou {LOCK_KEY} incohérent avec les réponses",
+                   [f"verrou : {lock}", f"réponses : {lock_of(current)}"],
+                   "Les réponses ou le verrou ont été modifiés à la main. " + restore)
+    if old_lock is not None and old_lock != lock:
+        problems += 1
+        report.add(ERROR, f"Verrou {LOCK_KEY} modifié depuis {ref} (contournement de la protection)",
+                   [f"{old_lock} -> {lock}"], restore)
+    elif old_lock is None and previous is not None:
+        if lock == lock_of(previous):
+            report.add(INFO, f"Verrou {LOCK_KEY} créé par cette mise à jour", [lock])
+            return
+        problems += 1
+        report.add(ERROR, f"Verrou {LOCK_KEY} créé avec des valeurs différentes des réponses de {ref}",
+                   [f"verrou : {lock}", f"{ref} : {lock_of(previous)}"], restore)
+    if not problems:
+        report.add(OK, f"Verrou {LOCK_KEY} cohérent ({lock})")
 
 
 def check_django(report, python):
