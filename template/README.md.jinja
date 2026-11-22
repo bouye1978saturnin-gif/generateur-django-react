@@ -28,7 +28,20 @@ Projet `{{ project_name }}` : application React + Django (package Django `{{ pac
 
 Toutes les commandes s'exécutent **depuis la racine du projet** sauf indication contraire.
 
-### 1. Cloner le projet
+### 0. Projet tout juste généré : le versionner
+
+Juste après `copier copy`, versionner le projet : `copier update` (mise à jour depuis le générateur)
+exige un dépôt Git propre. `backend/.env`, la base locale et les dépendances sont ignorés par Git.
+
+```powershell
+git init
+git add -A
+git commit -m "chore: génération initiale"
+```
+
+Passer ensuite à l'étape 2.
+
+### 1. Cloner le projet (projet déjà versionné)
 
 ```powershell
 git clone <url-du-repo>
@@ -55,7 +68,8 @@ python scripts/init_env.py
 `scripts/init_env.py` copie `backend/.env.example` en `backend/.env` et y génère `SECRET_KEY`
 {%- if database == 'postgresql' %} et `POSTGRES_PASSWORD` (repris par `DATABASE_URL`){% endif %}.
 Relancé alors que `backend/.env` existe, il ne change rien et signale seulement les secrets restés
-à leur valeur d'exemple.
+à leur valeur d'exemple et les variables manquantes. Ne jamais versionner, afficher ni partager
+`backend/.env` (voir « Variables d'environnement : création et mise à jour »).
 
 Méthode manuelle (alternative) : `copy backend\.env.example backend\.env`, puis remplacer dans
 `backend\.env` la valeur de `SECRET_KEY` par la clé produite par :
@@ -233,6 +247,338 @@ Django crée puis supprime une base temporaire `test_<base>`.
 
 ---
 
+## Mettre à jour un projet généré
+
+Le projet peut recevoir les évolutions du générateur avec `copier update`. **Une mise à jour peut
+produire des conflits** avec vos modifications : elle se fait sur une branche dédiée, se vérifie avec
+`scripts/check_update.py` et ne se valide qu'après relecture. Rien n'est automatique au-delà de la fusion
+des fichiers : conflits, migrations, variables sensibles, sauvegarde et commit restent des actions manuelles.
+
+| Étape | Automatique | Manuel (vous) |
+|---|---|---|
+| Fusion des fichiers du modèle | `copier update` | Résoudre les conflits |
+| Refus d'un changement structurant | `copier update` (avant écriture) | — |
+| Diagnostic | `python scripts/check_update.py` (lecture seule) | Corriger ce qu'il signale |
+| Nouvelles variables d'environnement | `python scripts/init_env.py --add-missing` (variables sûres) | Renseigner les variables signalées |
+| Migrations Django | — | Relire, sauvegarder la base, appliquer |
+| Validation | — | Tests, revue de `git status`, commit, fusion |
+
+### Prérequis
+
+- Copier **9.19.1** ou plus récent (`copier --version`) et l'environnement virtuel du projet activé
+  (`.venv\Scripts\activate`) : `check_update.py` interroge Django.
+- Le générateur doit être accessible au chemin ou à l'URL enregistrés dans `.copier-answers.yml`
+  (`_src_path`).
+- Un dépôt Git **propre** : Copier refuse de mettre à jour un projet avec des modifications non validées
+  ou des fichiers non suivis.
+
+### Procédure
+
+**1. Vérifier la version actuelle du projet** (version du modèle et source du générateur) :
+
+```powershell
+Select-String -Path .copier-answers.yml -Pattern '^_commit:'
+Select-String -Path .copier-answers.yml -Pattern '^_src_path:'
+```
+
+**2. Vérifier que le dépôt est propre** (la première commande ne doit rien afficher) et noter la
+branche principale :
+
+```powershell
+git status --short
+git branch --show-current
+```
+
+**3. Créer une branche dédiée à la mise à jour :**
+
+```powershell
+git switch -c mise-a-jour-modele
+```
+
+**4. Identifier la version cible** : lister les versions publiées (tags) du générateur, en remplaçant
+`CHEMIN_OU_URL_DU_GENERATEUR` par la valeur de `_src_path` :
+
+```powershell
+git ls-remote --tags CHEMIN_OU_URL_DU_GENERATEUR
+```
+
+**5. Lancer la mise à jour.** Sans option, Copier prend la **dernière version taguée** ; avec
+`--vcs-ref`, une version précise (remplacer `vX.Y.Z`). Un retour vers une version plus ancienne est refusé.
+
+```powershell
+copier update --skip-answered --defaults
+copier update --skip-answered --defaults --vcs-ref vX.Y.Z
+```
+
+`--skip-answered --defaults` réutilise les réponses enregistrées sans les redemander.
+
+**6. Examiner les modifications et les conflits.** Le code de sortie 0 de Copier **ne prouve pas**
+l'absence de conflit :
+
+```powershell
+git status
+git diff --stat
+git diff --name-only --diff-filter=U
+git diff --check
+```
+
+Un conflit apparaît sous forme de marqueurs `<<<<<<<`, `=======`, `>>>>>>>` dans les fichiers concernés :
+garder le contenu utile des deux côtés et supprimer les marqueurs.
+
+**7. Lancer le diagnostic** (lecture seule : il ne modifie aucun fichier, ni `.env`, ni la base, ni l'index Git) :
+
+```powershell
+python scripts/check_update.py
+```
+
+| Code | Signification |
+|---|---|
+| `0` | aucun problème détecté |
+| `1` | avertissements uniquement (vérification à faire, rien de bloquant détecté) |
+| `2` | au moins une erreur : intervention manuelle obligatoire avant commit ou migrate |
+| `3` | diagnostic impossible (pas de dépôt Git, référence introuvable...) |
+
+Le diagnostic compare l'état actuel au dernier commit (`HEAD`). Si la mise à jour a déjà été commitée,
+comparer à la branche principale : `python scripts/check_update.py --ref main`. Si Django n'a pas pu être
+interrogé (environnement virtuel non activé, erreur de démarrage), le rapport l'indique par
+`DIAGNOSTIC INCOMPLET` : les conflits de migrations n'ont alors **pas** été vérifiés.
+
+**8. Ajouter les nouvelles variables d'environnement** (voir la section suivante) :
+
+```powershell
+python scripts/init_env.py --add-missing
+```
+
+**9. Renseigner à la main les variables signalées** « à configurer manuellement » dans `backend/.env`,
+avec votre éditeur. Ne jamais y copier un secret d'un autre projet : utiliser une valeur propre à ce projet.
+
+**10. Vérifier les migrations Django** (aucune n'est appliquée par ces commandes) :
+{%- if database == 'postgresql' %} la base PostgreSQL doit être démarrée.
+
+```powershell
+docker compose --env-file backend/.env up -d --wait
+cd backend
+python manage.py makemigrations --check --dry-run
+python manage.py migrate --plan
+cd ..
+```
+{%- else %}
+
+```powershell
+cd backend
+python manage.py makemigrations --check --dry-run
+python manage.py migrate --plan
+cd ..
+```
+{%- endif %}
+
+**11. Sauvegarder la base** avant toute migration (voir « Sauvegarder et restaurer la base »).
+
+**12. Appliquer les migrations relues et lancer les tests :**
+
+```powershell
+cd backend
+python manage.py migrate
+python manage.py test
+cd ..\frontend
+npm ci
+npm test
+npm run lint
+npm run build
+cd ..
+```
+
+**13. Examiner le résultat avant de valider.** Relire `git status` : aucun `.env`, aucune sauvegarde de
+base, aucun fichier `.rej` ne doit être proposé. Puis valider et fusionner (remplacer `main` par la
+branche notée à l'étape 2) :
+
+```powershell
+git status
+git add -A
+git commit -m "chore: mise à jour du modèle"
+python scripts/check_update.py --ref main
+git switch main
+git merge mise-a-jour-modele
+```
+
+### Sécurité des mises à jour
+
+- `copier update` **ne garantit pas une fusion sans conflit**, et Copier peut renvoyer le code 0 malgré
+  des conflits : seuls `git status`, `git diff` et le diagnostic font foi.
+- Un échec de Copier ne garantit pas l'absence de modification : après toute erreur, vérifier
+  `git status` et `git diff`.
+- Ne jamais utiliser `--conflict rej` : avec une migration de même nom, Copier peut remplacer une
+  migration déjà appliquée par celle du modèle, la version d'origine ne survivant que dans un fichier `.rej`.
+- `project_name`, `package_name` et `database` sont **figés** par le verrou structurel (`structure_lock`
+  dans `.copier-answers.yml`) : toute tentative de les changer pendant `copier update` ou `copier recopy`
+  (`-d`, `--data-file`, réponse interactive) est refusée avant écriture. Changer de base ou de package
+  ne passe jamais par une mise à jour.
+- Ce verrou protège contre les modifications **accidentelles**, pas contre un contournement volontaire :
+  ne jamais modifier `.copier-answers.yml` à la main pour forcer une mise à jour. Un contournement est
+  signalé après coup par `check_update.py` (erreur, code 2).
+
+### Variables d'environnement : création et mise à jour
+
+**Création initiale** — `python scripts/init_env.py`, quand `backend/.env` n'existe pas encore :
+
+- copie `backend/.env.example` en `backend/.env` ;
+- génère `SECRET_KEY`
+{%- if database == 'postgresql' %} et `POSTGRES_PASSWORD`{% endif %} (valeurs aléatoires, jamais affichées) ;
+- recopie **toutes les autres valeurs d'exemple** telles quelles : vérifier et remplacer à la main toute
+  valeur d'exemple d'une variable sensible ;
+- n'écrase jamais un `backend/.env` existant.
+
+**Mise à jour** — `python scripts/init_env.py --add-missing`, quand le modèle a ajouté des variables :
+
+- ajoute uniquement les variables absentes ; **aucune ligne existante n'est modifiée, déplacée ni
+  supprimée** (vérifié octet pour octet avant écriture, sans copie de sauvegarde) ;
+- classe chaque nouvelle variable :
+
+| Classe | Règle | Effet |
+|---|---|---|
+| SECRET | `SECRET_KEY`{% if database == 'postgresql' %}, `POSTGRES_PASSWORD`{% endif %}, ou nom finissant par `_SECRET`, `_PASSWORD`, `_TOKEN`, `_KEY` | Valeur aléatoire générée, jamais affichée |
+| MANUELLE | Nom sensible (ex. `STRIPE_SECRET_LIVE`, `SENTRY_DSN`), mot de passe littéral dans une URL, valeur d'exemple factice (`remplace-par-…`, `votre-…`, `…-a-changer`) ou ressemblant à un secret | **Rien n'est écrit** : nom et raison signalés, à renseigner à la main |
+| ORDINAIRE | Toute autre variable | Valeur d'exemple recopiée |
+
+- une variable utilisée par une ligne existante (`${NOM}`) est insérée avant celle-ci ;
+- le BOM et les fins de ligne (LF ou CRLF) du fichier sont conservés ;
+- relancé, il n'écrit rien de plus (idempotent) ;
+- refuse sans rien écrire si `backend/.env.example` contient des marqueurs de conflit, si `backend/.env`
+  n'est pas en UTF-8 ou s'il change pendant l'opération.
+
+Codes de sortie : `init_env.py --add-missing` renvoie **0** quand les ajouts sûrs ont réussi, même si des
+variables MANUELLES restent à renseigner ; `check_update.py` continue alors de signaler ces variables
+(code 1) jusqu'à ce qu'elles soient ajoutées. La classification est prudente mais **non exhaustive** :
+relire `backend/.env` après chaque mise à jour.
+
+### Migrations Django après une mise à jour
+
+| Situation | Détection | Action (toujours manuelle) |
+|---|---|---|
+| Nouvelle migration du modèle | `check_update.py` (information) ; `migrate --plan` | Relire, sauvegarder la base, `migrate` |
+| Migrations concurrentes (la vôtre et celle du modèle dans la même app) | `check_update.py` (erreur) ; `makemigrations --check --dry-run` et `migrate --plan` échouent (« Conflicting migrations ») | `python manage.py makemigrations --merge`, puis **relire** la migration de fusion avant `migrate` |
+| Migration de même nom (contenus différents) | Marqueurs de conflit dans la migration ; `check_update.py` (erreur) | Garder **votre** version (déjà appliquée), retirer celle du modèle, puis créer une nouvelle migration : `python manage.py makemigrations accounts --name modele_evolution` (adapter l'app et le nom) |
+| Migration déjà appliquée modifiée ou supprimée par la mise à jour | `check_update.py` (erreur « Migrations existantes … modifiées ») | La restaurer depuis Git (voir « Récupérer après une mise à jour problématique ») ; ne jamais modifier une migration déjà appliquée |
+
+`python manage.py check` ne détecte **pas** les conflits de migrations. Ne jamais lancer
+`makemigrations --merge` ni `migrate` sans avoir relu les migrations concernées.
+
+### Sauvegarder et restaurer la base
+{%- if database == 'postgresql' %}
+
+La base PostgreSQL vit dans le volume Docker du service `db`. Les commandes suivantes sauvegardent la base
+du projet **hors du dossier du projet** (`..\sauvegarde-{{ project_name }}.dump`, format binaire de
+`pg_dump`). Ne pas utiliser la redirection `>` de PowerShell pour produire la sauvegarde : elle la
+corromprait (réencodage du texte).
+
+```powershell
+docker compose --env-file backend/.env up -d --wait
+docker compose --env-file backend/.env exec -T db sh -c 'pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -F c -f /tmp/sauvegarde.dump'
+docker compose --env-file backend/.env cp db:/tmp/sauvegarde.dump ..\sauvegarde-{{ project_name }}.dump
+docker compose --env-file backend/.env exec -T db rm /tmp/sauvegarde.dump
+Test-Path ..\sauvegarde-{{ project_name }}.dump
+```
+
+Vérifier que la sauvegarde est exploitable en la restaurant dans une **base séparée**
+(`verification_sauvegarde`), sans toucher à la base du projet, puis supprimer cette base de vérification :
+
+```powershell
+docker compose --env-file backend/.env cp ..\sauvegarde-{{ project_name }}.dump db:/tmp/verification.dump
+docker compose --env-file backend/.env exec -T db sh -c 'createdb -U $POSTGRES_USER verification_sauvegarde'
+docker compose --env-file backend/.env exec -T db sh -c 'pg_restore -U $POSTGRES_USER -d verification_sauvegarde --no-owner /tmp/verification.dump'
+docker compose --env-file backend/.env exec -T db sh -c 'psql -U $POSTGRES_USER -d verification_sauvegarde -c ''SELECT count(*) FROM django_migrations'''
+docker compose --env-file backend/.env exec -T db sh -c 'dropdb -U $POSTGRES_USER verification_sauvegarde'
+docker compose --env-file backend/.env exec -T db rm /tmp/verification.dump
+```
+
+Restaurer la sauvegarde **à la place** de la base du projet remplace toutes ses données : c'est une
+décision manuelle, à prendre application arrêtée, après avoir sauvegardé l'état actuel avec les mêmes
+commandes (sous un autre nom de fichier). Ne jamais restaurer une sauvegarde dans une base de production
+sans procédure dédiée.
+{%- else %}
+
+La base est le fichier `backend/db.sqlite3`. Pour une sauvegarde cohérente, **arrêter d'abord** tout
+processus qui l'utilise (`python scripts/dev.py` : Ctrl+C ; `runserver`, shell Django, tests) : une copie
+pendant une écriture peut être incohérente. Sauvegarder **hors du dossier du projet**, puis vérifier
+l'intégrité de la copie (doit afficher `ok`) :
+
+```powershell
+Test-Path backend\db.sqlite3
+Copy-Item backend\db.sqlite3 ..\sauvegarde-{{ project_name }}-db.sqlite3
+python -c "import sqlite3; print(sqlite3.connect(r'..\sauvegarde-{{ project_name }}-db.sqlite3').execute('PRAGMA integrity_check').fetchone()[0])"
+```
+
+Restaurer (processus arrêtés) sans jamais écraser une base : déplacer d'abord la base actuelle hors du
+projet (`Move-Item` refuse d'écraser un fichier existant), puis copier la sauvegarde à sa place :
+
+```powershell
+Move-Item backend\db.sqlite3 ..\avant-restauration-{{ project_name }}-db.sqlite3
+Copy-Item ..\sauvegarde-{{ project_name }}-db.sqlite3 backend\db.sqlite3
+```
+
+L'état d'avant la restauration reste disponible dans `..\avant-restauration-{{ project_name }}-db.sqlite3`.
+Ne jamais placer une sauvegarde dans le projet : elle pourrait être versionnée.
+{%- endif %}
+
+---
+
+## Récupérer après une mise à jour problématique
+
+Règles générales : après tout échec, examiner `git status` et `git diff` (ne jamais supposer qu'une
+opération échouée n'a rien écrit) ; préserver vos modifications ; ne jamais utiliser `git reset --hard`
+ni `git clean -x` comme récupération ; revenir en arrière dans Git **ne restaure pas** une base déjà
+migrée (utiliser la sauvegarde de l'étape 11).
+
+| Incident | Que faire |
+|---|---|
+| **Copier refuse** (« … est figé à … », « Question … is required », « Destination repository is dirty », « You are downgrading ») | Vérifier `git status` et `git diff`. Corriger la cause : ne pas changer de paramètre structurant ; compléter ou restaurer `.copier-answers.yml` depuis Git ; valider ou mettre de côté les modifications en cours ; choisir une version cible plus récente |
+| **Conflits textuels** | Résoudre les marqueurs, `git diff --check`, relancer `python scripts/check_update.py` |
+| **Conflits de migrations** | Voir « Migrations Django après une mise à jour » : fusion ou nouvelle migration, toujours relue |
+| **Paramètre structurant ou verrou modifié** (erreur du diagnostic) | Ne pas valider : abandonner la mise à jour (ligne suivante), puis la relancer avec `--skip-answered --defaults` |
+| **Variables d'environnement manquantes** | `python scripts/init_env.py --add-missing`, puis renseigner à la main les variables signalées |
+| **Mise à jour non commitée, à abandonner** | Mettre les changements de côté (voir ci-dessous), vérifier le stash, revenir sur la branche principale |
+| **Mise à jour commitée, non fusionnée** | Ne pas fusionner. Voir les commits avec `git log --oneline main..mise-a-jour-modele` ; garder la branche, ou la supprimer seulement après avoir vérifié que rien n'y est à conserver |
+| **Mise à jour déjà fusionnée** | Annuler par un nouveau commit (`git revert`), puis restaurer la base si des migrations ont été appliquées |
+| **Échec d'une migration** | Ne pas forcer (`--fake`) ; restaurer la sauvegarde de l'étape 11, puis analyser la migration fautive |
+
+Mettre de côté une mise à jour non commitée, sans rien perdre (les fichiers ignorés, dont `backend/.env`
+et la base, ne sont pas touchés ; les variables déjà ajoutées par `--add-missing` y restent) :
+
+```powershell
+git stash push --include-untracked -m "mise-a-jour-abandonnee"
+git stash list
+git stash show --include-untracked --stat 'stash@{0}'
+git switch main
+git branch -d mise-a-jour-modele
+```
+
+`git branch -d` refuse de supprimer une branche qui contient des commits non fusionnés : c'est voulu.
+Le stash reste disponible (`git stash apply 'stash@{0}'`) ; ne le supprimer qu'après avoir vérifié son contenu.
+
+Restaurer une migration modifiée par la mise à jour (version du dernier commit), puis supprimer les
+éventuels fichiers `.rej` après en avoir lu le contenu :
+
+```powershell
+git checkout HEAD -- backend/accounts/migrations/0002_exemple.py
+```
+
+Mise à jour commitée mais non fusionnée : lister les commits de la branche qui ne sont pas dans la
+branche principale (remplacer `main` par la branche notée à l'étape 2) avant de décider de la garder :
+
+```powershell
+git log --oneline main..mise-a-jour-modele
+```
+
+Annuler une mise à jour déjà fusionnée (remplacer `HASH_DU_COMMIT` ; ajouter `-m 1` s'il s'agit d'un
+commit de fusion) :
+
+```powershell
+git log --oneline -5
+git revert --no-edit HASH_DU_COMMIT
+```
+
+---
+
 ## Protections de sécurité incluses
 
 | Protection | Détail |
@@ -295,6 +641,9 @@ Le nom affiché dans l'interface est centralisé dans `frontend/src/config/app.j
 
 Le projet est indépendant : aucun secret, base de données ni environnement n'a été copié.
 Chaque installation crée sa propre `SECRET_KEY` (voir « Installation »).
+
+`.copier-answers.yml` contient aussi `structure_lock` (nom technique, package et base figés à la
+génération) et la version du modèle (`_commit`). Voir « Mettre à jour un projet généré ».
 
 ---
 

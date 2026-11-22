@@ -3,8 +3,11 @@
 Générateur [Copier](https://copier.readthedocs.io/) qui crée un projet Django + React indépendant :
 React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLite ou PostgreSQL.
 
-> **État : lot D.** Noms, package Django, ports et base de données (SQLite par défaut, ou PostgreSQL
-> avec Docker Compose pour le développement) personnalisables.
+> **Versions.** Dernière version publiée (tag Git) : **`v0.5.0`** (initialisation sécurisée de `backend/.env`).
+> La branche principale contient en plus des changements **non publiés** : fins de ligne LF imposées,
+> diagnostic après mise à jour (`scripts/check_update.py`), protection des paramètres structurants et
+> ajout des nouvelles variables d'environnement (`init_env.py --add-missing`). Ils ne seront disponibles
+> pour les projets générés qu'à partir de la prochaine version taguée. Voir [CHANGELOG.md](CHANGELOG.md).
 
 ## Paramètres
 
@@ -17,6 +20,10 @@ React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLit
 | `react_port` | `5173` | 1024 à 65535, différent de `django_port` |
 | `database` | `sqlite` | `sqlite` ou `postgresql` uniquement |
 
+`project_name`, `package_name` et `database` sont **structurants** : ils sont figés après la génération
+(voir « Mettre à jour un projet généré »). Un changement de base ou de package ne passe jamais par une
+mise à jour Copier.
+
 ## Choisir la base de données
 
 | | `sqlite` (défaut) | `postgresql` |
@@ -24,7 +31,7 @@ React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLit
 | Serveur | Aucun : fichier `backend/db.sqlite3` | PostgreSQL 14+ ; PostgreSQL 17 fourni par `compose.yaml` (Docker) |
 | Pilote Python | Aucun (ligne `psycopg[binary]` commentée pour un passage ultérieur) | `psycopg[binary]==3.3.9` (binaires inclus, rien à compiler) |
 | `DATABASE_URL` | Facultative (production) | **Obligatoire** ; erreur explicite si absente, invalide ou non PostgreSQL, sans afficher l'URL |
-| Fichiers en plus | — | `compose.yaml`, `backend/core/tests_postgresql.py` |
+| Fichiers en plus | — | `compose.yaml` (service `db`), `backend/core/tests_postgresql.py` |
 | Docker | Non requis | Recommandé en développement (ou serveur PostgreSQL existant) |
 
 Les identifiants de la base Docker sont définis une seule fois dans `backend/.env` (`POSTGRES_*`) et
@@ -36,10 +43,11 @@ repris par `DATABASE_URL` (interpolation `${...}`), ce qui évite toute incohér
 
 ```
 .
-├── copier.yml              Configuration du générateur (questions, exclusions)
-├── requirements-dev.txt    Outillage du générateur (copier)
-├── tests/                  Tests du générateur (génération dans un dossier temporaire)
-└── template/               Code du projet généré (voir template/README.md)
+├── copier.yml              Configuration du générateur (questions, validateurs, exclusions)
+├── requirements-dev.txt    Outillage du générateur (copier 9.19.1)
+├── CHANGELOG.md            Historique des versions et changements non publiés
+├── tests/                  Tests du générateur (génération dans des dossiers temporaires)
+└── template/               Code du projet généré (voir template/README.md.jinja)
 ```
 
 Seuls les fichiers suffixés `.jinja` dans `template/` sont rendus par Jinja ; tous les autres
@@ -51,7 +59,8 @@ Seuls les fichiers suffixés `.jinja` dans `template/` sont rendus par Jinja ; t
 ## Prérequis
 
 - Python 3.11+
-- Git (Copier lit le modèle via Git : les fichiers ignorés, comme `.env` ou `db.sqlite3`, ne sont jamais copiés)
+- Git (obligatoire : Copier lit le modèle via Git, et `copier update` exige que le projet soit un dépôt Git)
+- Copier **9.19.1** ou plus récent (version minimale imposée par `copier.yml`)
 - Node.js et npm pour le projet généré
 - Docker avec Compose v2 pour la base PostgreSQL locale des projets `postgresql` (facultatif)
 
@@ -59,16 +68,28 @@ Seuls les fichiers suffixés `.jinja` dans `template/` sont rendus par Jinja ; t
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-copier --version    # copier 9.19.1
+copier --version
 ```
 
 ---
 
 ## Générer un projet
 
+### Version taguée ou commit non tagué
+
+Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (aujourd'hui
+`v0.5.0`), et non depuis l'état courant du dépôt. C'est le comportement attendu pour un projet réel :
+
+- un projet généré depuis un **tag** pourra être mis à jour vers une version plus récente ;
+- un projet généré depuis un **commit non tagué** (`--vcs-ref HEAD`) ne peut pas être mis à jour vers
+  le dernier tag : Copier refuse avec « You are downgrading… ». Réservé aux essais du mainteneur.
+
 ```powershell
-# Interactif : Copier pose les questions (dont la base de données)
+# Interactif : Copier pose les questions (dont la base de données) ; dernière version taguée
 copier copy . ..\gestion-stock
+
+# Version précise
+copier copy --vcs-ref v0.5.0 . ..\gestion-stock
 
 # Non interactif, SQLite
 copier copy --defaults -d project_name=gestion-stock -d "app_display_name=Gestion de stock" `
@@ -79,25 +100,48 @@ copier copy --defaults -d project_name=facturation-ia -d "app_display_name=Factu
   -d package_name=facturation_ia -d django_port=8200 -d react_port=5190 -d database=postgresql . ..\facturation-ia
 ```
 
-Aucune option `--trust` n'est nécessaire : le modèle n'exécute aucune commande.
+Aucune option `--trust` n'est nécessaire : le modèle n'exécute aucune commande. Le chemin (ou l'URL Git)
+du générateur est enregistré dans `.copier-answers.yml` du projet (`_src_path`) : il doit rester
+accessible pour les mises à jour.
 
-Puis suivre le `README.md` du projet généré. En résumé, pour un projet PostgreSQL :
+### Premières étapes dans le projet généré
+
+Versionner le projet **immédiatement** (une mise à jour Copier exige un dépôt Git propre), puis créer
+`backend/.env` avec `init_env.py` (secrets générés, jamais affichés) :
 
 ```powershell
-cd ..\facturation-ia
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r backend/requirements.txt
-copy backend\.env.example backend\.env        # puis renseigner SECRET_KEY
-docker compose --env-file backend/.env up -d --wait
-cd backend
-python manage.py migrate
-cd ..\frontend
-npm ci
-cd ..
-python scripts/dev.py                          # Django + Vite ; Ctrl+C pour arrêter
-docker compose --env-file backend/.env stop    # arrêter PostgreSQL (données conservées)
+cd ..\gestion-stock
+git init
+git add -A
+git commit -m "chore: génération initiale"
+python scripts/init_env.py
 ```
+
+`backend/.env` est ignoré par Git : ne jamais le versionner ni le partager. La suite (environnement
+virtuel, dépendances, base, frontend) est décrite dans le `README.md` du projet généré.
+
+---
+
+## Mettre à jour un projet généré
+
+Résumé ; la procédure complète, les contrôles et la récupération sont dans le `README.md` du projet
+généré (section « Mettre à jour un projet généré »). Les outils `scripts/check_update.py` et
+`init_env.py --add-missing` sont présents dans les projets à partir de la prochaine version publiée ;
+un projet plus ancien les reçoit lors de sa première mise à jour vers cette version.
+
+```powershell
+git status
+git switch -c mise-a-jour-modele
+copier update --skip-answered --defaults
+python scripts/check_update.py
+python scripts/init_env.py --add-missing
+```
+
+- **`copier update` ne garantit pas une fusion sans conflit**, et son code de sortie 0 ne le prouve pas :
+  examiner `git status` et `git diff`, puis le diagnostic `check_update.py`.
+- Ne jamais utiliser `--conflict rej` (risque sur les migrations déjà appliquées), ni `-d` sur
+  `project_name`, `package_name` ou `database` (refusé par le verrou structurel).
+- Relire et appliquer les migrations à la main, après une sauvegarde de la base.
 
 ---
 
@@ -106,13 +150,16 @@ docker compose --env-file backend/.env stop    # arrêter PostgreSQL (données c
 Les tests génèrent les projets dans des dossiers temporaires indépendants, hors du dépôt.
 
 ```powershell
-# Tests rapides (~2 min) : projets C (défaut, SQLite), A (SQLite), B (PostgreSQL), caractères spéciaux ;
-# validateurs, choix de base, compose.yaml, .env.example, imports Django, ports, rendu Jinja,
-# absence de secrets et de chemins locaux
+# Tests rapides (~35 min) : génération (4 projets), mise à jour Copier (E2.2), migrations concurrentes
+# (E2.3), diagnostic check_update (E2.4), verrou structurel (E2.4), variables d'environnement (E2.5),
+# documentation (E2.6)
 python -m unittest discover -s tests -v
 
-# Tests complets (~8 min de plus) : npm ci, migrations, tests Django/React, lint, build
+# Tests complets : + npm ci, migrations, tests Django/React, lint, build, PostgreSQL réel (Docker)
 $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item Env:GENERATOR_FULL
+
+# Un seul fichier de tests
+python -m unittest discover -s tests -p "test_structure_lock.py" -v
 ```
 
 Projets PostgreSQL :
@@ -127,6 +174,22 @@ Projets PostgreSQL :
   $env:GENERATOR_BACKEND_PYTHON = (Resolve-Path ..\venv-backend-pg\Scripts\python.exe).Path
   ```
 
-- Sans Docker, les tests de réglages (sans base) s'exécutent ; la connexion réelle, les migrations et la
-  suite Django sur PostgreSQL sont **ignorés** (« Docker indisponible »). Avec Docker, ils s'exécutent dans
-  un projet Compose temporaire (identifiants aléatoires, port libre) supprimé à la fin, volume compris.
+- Sans Docker, les tests sur une base PostgreSQL réelle sont **ignorés** (« Docker indisponible »). Avec
+  Docker, ils s'exécutent dans un projet Compose temporaire (identifiants aléatoires, port libre)
+  supprimé à la fin, volume compris.
+
+---
+
+## Limites connues
+
+- `copier update` peut produire des conflits (marqueurs, migrations concurrentes) qui exigent une
+  intervention manuelle ; Copier renvoie 0 malgré eux.
+- La protection des paramètres structurants empêche les changements **accidentels** ; un contournement
+  délibéré (modification de `.copier-answers.yml`, `-d structure_lock=…`) n'est détecté qu'après coup
+  par `check_update.py`.
+- `init_env.py` crée `backend/.env` en recopiant l'exemple : seuls `SECRET_KEY` et `POSTGRES_PASSWORD`
+  sont générés à la création. `--add-missing` (mise à jour) applique une classification plus stricte,
+  non exhaustive : certaines variables sensibles doivent être renseignées à la main.
+- `frontend/.env` n'est pas géré par les scripts (signalement seulement).
+- La première mise à jour des projets `v0.4.0` / `v0.5.0` vers une version imposant les fins de ligne LF
+  n'est pas encore couverte par les tests (lot prévu E2.7).

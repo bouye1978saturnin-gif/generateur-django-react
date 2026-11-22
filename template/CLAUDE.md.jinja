@@ -134,7 +134,35 @@ python scripts/init_env.py        # crée backend/.env (SECRET_KEY{% if database
 ```
 
 Ne jamais afficher, copier dans le code ni journaliser le contenu de `backend/.env`. Un `backend/.env`
-existant n'est jamais modifié par ce script.
+existant n'est jamais modifié par ce script, sauf avec `--add-missing` (ajout des seules variables
+manquantes après une mise à jour, voir ci-dessous).
+
+### Mise à jour depuis le générateur (procédure complète : README, « Mettre à jour un projet généré »)
+
+```powershell
+git status --short
+git switch -c mise-a-jour-modele
+copier update --skip-answered --defaults
+python scripts/check_update.py
+python scripts/init_env.py --add-missing
+```
+
+Règles pour l'assistant :
+- Ne jamais contourner le verrou structurel : ne jamais passer `-d` (ni `--data-file`) sur `project_name`,
+  `package_name` ou `database`, ni `-d structure_lock=…`.
+- Ne jamais modifier `.copier-answers.yml` à la main, en particulier pour forcer une mise à jour.
+- Ne jamais utiliser `--conflict rej` (risque de remplacer une migration déjà appliquée).
+- Le code 0 de `copier update` ne prouve rien : toujours examiner `git status`, `git diff` et lancer
+  `python scripts/check_update.py` après une mise à jour ; traiter chaque erreur (code 2) et ne pas
+  valider un diagnostic marqué `DIAGNOSTIC INCOMPLET`.
+- Ne jamais afficher, recopier ni commiter les valeurs de `backend/.env` ; les variables signalées
+  « à configurer manuellement » sont renseignées par l'utilisateur, jamais copiées d'un autre projet.
+- Ne jamais appliquer une migration conflictuelle sans vérification : `makemigrations --merge` et
+  `migrate` uniquement après relecture, et après sauvegarde de la base.
+- Préserver les fichiers de l'utilisateur : résoudre les conflits en gardant ses modifications.
+- Demander une validation explicite avant toute opération potentiellement destructive (`git stash drop`,
+  `git branch -D`, `git revert`, restauration de base, `docker compose … down -v`, suppression de fichier).
+  Ne jamais utiliser `git reset --hard` ni `git clean -x` comme récupération.
 
 ### Serveurs de développement (depuis la racine du projet)
 
@@ -412,3 +440,5 @@ cd ..\backend ; python manage.py check ; cd ..
 - [ ] `npm run build` → build propre
 - [ ] Aucun secret dans les fichiers modifiés
 - [ ] Aucune migration supprimée ou modifiée
+- [ ] Après une mise à jour du modèle : `python scripts/check_update.py` sans erreur ni `DIAGNOSTIC INCOMPLET`,
+      `.copier-answers.yml` non modifié à la main, aucun `.env`, sauvegarde de base ni `.rej` proposé

@@ -10,8 +10,12 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 |---|---|
 | `copier.yml` | Questions, `_subdirectory: template`, `_templates_suffix: .jinja`, exclusions |
 | `template/` | Code du projet généré |
-| `tests/test_generation.py` | Tests du générateur (unittest, génération en dossier temporaire) |
+| `tests/test_generation.py` | Génération : fichiers, rendu Jinja, ports, sécurité, `init_env.py` (E1), fins de ligne (E2.1) |
+| `tests/test_update.py`, `tests/test_update_migrations.py` | `copier update` : personnalisations (E2.2), migrations concurrentes (E2.3) |
+| `tests/test_check_update.py`, `tests/test_structure_lock.py` | Diagnostic (E2.4-A), verrou structurel (E2.4-B) |
+| `tests/test_env_sync.py`, `tests/test_documentation.py` | Variables d'environnement (E2.5), documentation (E2.6) |
 | `requirements-dev.txt` | Outillage du générateur (copier) — ne pas mélanger avec `template/backend/requirements.txt` |
+| `CHANGELOG.md` | Versions publiées (tags) et changements non publiés ; notes d'intervention manuelle |
 
 ## Règles du générateur
 
@@ -45,15 +49,53 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
   seulement si Docker est disponible, sinon ignorés avec un message explicite — ne jamais les présenter
   comme exécutés.
 
+## Versions et publication
+
+- **Code développé ≠ version publiée.** Un changement commité sur la branche principale n'est disponible
+  pour les projets qu'une fois tagué : `copier copy` et `copier update` utilisent le **dernier tag**.
+  Le noter sous « Non publié » dans `CHANGELOG.md` tant qu'aucun tag ne le contient.
+- Tags SemVer **annotés** (`vMAJEUR.MINEUR.CORRECTIF`), posés uniquement sur un commit validé (tests
+  rapides et complets verts) : `git tag -a v0.6.0 -m "…"`. **Jamais** de tag sans décision explicite
+  du propriétaire, jamais déplacé ni supprimé une fois publié, jamais posé sur un commit non validé.
+- Publier un tag (`git push origin v0.6.0`) est une décision du propriétaire, après mise à jour de
+  `CHANGELOG.md` (section de version, interventions manuelles, limites).
+- Tester l'état courant (non tagué) : `copier copy --vcs-ref HEAD . ..\essai`. Un projet ainsi généré
+  ne doit pas être distribué : il ne pourra pas être mis à jour vers le dernier tag (« downgrading »).
+
+## Précautions pour les mises à jour Copier
+
+- Le code de sortie 0 de `copier update` ne prouve pas l'absence de conflit : les tests vérifient
+  marqueurs, `.rej`, index Git et `scripts/check_update.py` (lecture seule, codes 0/1/2/3).
+- **Migrations du modèle** : ne jamais modifier ni renommer une migration déjà publiée (elle peut être
+  appliquée chez les utilisateurs) ; toute évolution = nouvelle migration au nom distinctif
+  (`python manage.py makemigrations <app> --name modele_<sujet>`) pour limiter les collisions de noms
+  avec les migrations des utilisateurs. Signaler dans `CHANGELOG.md` toute migration ajoutée.
+- **Variables d'environnement** (`backend/.env.example`) : jamais de vraie valeur. Nommer toute nouvelle
+  variable secrète avec un suffixe `_SECRET`, `_PASSWORD`, `_TOKEN` ou `_KEY` : `init_env.py --add-missing`
+  lui génère alors une valeur aléatoire. Sinon, une valeur factice (`remplace-par-…`, `votre-…`, `…-a-changer`),
+  un nom sensible (`…_DSN`, `…_AUTH_…`) ou une URL avec mot de passe littéral la rendent MANUELLE (non
+  recopiée, signalée). Attention : à la **création** du `.env`, seules `SECRET_KEY` et `POSTGRES_PASSWORD`
+  sont générées ; le reste de l'exemple est recopié. Une variable renommée ou dont la valeur d'exemple
+  change n'est jamais propagée aux `.env` existants : le documenter dans `CHANGELOG.md`.
+- Ne jamais documenter `--conflict rej` ni `-d` sur un paramètre structurant comme une procédure.
+
 ## Commandes
 
 ```powershell
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v                       # tests rapides
+python -m unittest discover -s tests -v                       # tests rapides (~35 min)
 $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item Env:GENERATOR_FULL
-copier copy . ..\mon-projet                                   # générer un projet
+copier copy . ..\mon-projet                                   # générer un projet (dernier tag)
+copier copy --vcs-ref HEAD . ..\essai                         # essayer l'état courant (non distribuable)
 ```
+
+## Avant une publication (tag)
+
+- [ ] Tests rapides et complets verts, PostgreSQL réel compris (Docker, `GENERATOR_BACKEND_PYTHON`)
+- [ ] `CHANGELOG.md` : section de version, interventions manuelles, limites connues
+- [ ] Documentation (README racine, `template/README.md.jinja`) à jour ; tests `test_documentation.py` verts
+- [ ] Décision explicite du propriétaire pour créer et publier le tag
 
 ## Avant un commit
 
