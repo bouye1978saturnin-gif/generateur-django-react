@@ -88,7 +88,7 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 ```powershell
 .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python -m unittest discover -s tests -v                       # tests rapides (~35 min)
+python -m unittest discover -s tests -v                       # tests rapides (~1 h)
 $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item Env:GENERATOR_FULL
 copier copy "$PWD" ..\mon-projet                              # générer un projet (dernier tag)
 copier copy --vcs-ref HEAD "$PWD" ..\essai                    # essayer l'état courant (non distribuable)
@@ -102,6 +102,27 @@ copier copy --vcs-ref HEAD "$PWD" ..\essai                    # essayer l'état 
 - [ ] `CHANGELOG.md` : section de version, interventions manuelles, limites connues
 - [ ] Documentation (README racine, `template/README.md.jinja`) à jour ; tests `test_documentation.py` verts
 - [ ] Décision explicite du propriétaire pour créer et publier le tag
+
+## Publier une version
+
+Les tests documentaires (`release_problems` dans `tests/test_documentation.py`) exigent que chaque version
+du CHANGELOG et du README corresponde à un tag **annoté** contenu dans HEAD. Seule exception : la version
+candidate déclarée par `GENERATOR_RELEASE=vX.Y.Z`, strictement supérieure au dernier tag, avant son tag.
+
+1. **Préparer** (commit de publication, sans tag) : déplacer le contenu de « Non publié » dans
+   `## [X.Y.Z] — AAAA-MM-JJ` (date prévue du tag), avec la ligne
+   ``Tag `vX.Y.Z` (commit de publication) : « message du tag »`` et des notes de version ; laisser
+   « Non publié » vide ; annoncer `vX.Y.Z` dans le README (« Dernière version publiée »).
+2. **Valider** ce commit : suites rapide puis complète (Docker), avec `$env:GENERATOR_RELEASE = "vX.Y.Z"`.
+   Entre ce commit et le tag, les tests documentaires **échouent sans** `GENERATOR_RELEASE` : c'est voulu.
+3. **Corriger** si nécessaire par de nouveaux commits (le tag se pose sur le dernier commit validé, qui doit
+   contenir la section). **Abandonner** avant le tag : `git revert` du commit de publication (jamais de
+   `git reset --hard` sur une branche partagée).
+4. **Taguer**, sur décision explicite du propriétaire : `git tag -a vX.Y.Z -m "message du tag" <commit validé>`.
+   Puis `python -m unittest discover -s tests -p "test_documentation.py" -v` **sans** `GENERATOR_RELEASE`.
+   Un tag publié n'est jamais déplacé ni supprimé ; « (commit de publication) » peut ensuite être remplacé
+   par l'empreinte du commit du tag, dans un commit ultérieur.
+5. **Publier** (`git push origin vX.Y.Z`) : décision distincte du propriétaire.
 
 ## Avant un commit
 

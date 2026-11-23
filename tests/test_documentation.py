@@ -14,6 +14,9 @@ Vérifications :
     sauvegarde et restauration SQLite ;
   - suite complète (GENERATOR_FULL=1) : sauvegarde PostgreSQL réelle avec Docker et restauration dans
     une base de vérification séparée, dans un projet Compose jetable (jamais une base existante).
+  - versions (lot E2.8-A) : CHANGELOG, README et tags Git cohérents (`release_problems`) ; version candidate
+    admise avant son tag uniquement avec GENERATOR_RELEASE=vX.Y.Z ; mécanisme testé sur des dépôts
+    temporaires (jamais de tag dans le dépôt réel).
 
     python -m unittest discover -s tests -p "test_documentation.py" -v
 """
@@ -542,17 +545,288 @@ class PostgresqlDocumentationTests(DocumentationChecks, unittest.TestCase):
                                          "'verification_sauvegarde'"), "0", "base de vérification supprimée")
 
 
+# ── Cohérence des versions et publication (lot E2.8-A) ───────────────────────
+#
+# Une version n'est publiée que par un tag annoté. Le CHANGELOG désigne le commit d'un tag :
+#   - soit par son empreinte : « Tag `vX.Y.Z` (commit `abcdef1`) » ;
+#   - soit par « Tag `vX.Y.Z` (commit de publication) », valable seulement si le commit désigné par le
+#     tag contient lui-même cette section et cette ligne (vérifié dans Git) : un commit ne peut pas
+#     contenir sa propre empreinte.
+# GENERATOR_RELEASE=vX.Y.Z (mode publication) admet UNE version candidate, strictement supérieure au
+# dernier tag, AVANT la création de son tag : sa section et son annonce dans le README. Rien d'autre
+# n'est assoupli.
+
+RELEASE_ENV = "GENERATOR_RELEASE"
+VERSION_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+SECTION_RE = re.compile(r"^## \[(\d+\.\d+\.\d+)\] — \d{4}-\d{2}-\d{2}$")
+PUBLICATION_COMMIT = "(commit de publication)"
+
+
+def version_key(tag):
+    return tuple(map(int, VERSION_RE.match(tag).groups()))
+
+
+def release_problems(repo, changelog, readme, release=None):
+    """Incohérences entre CHANGELOG, README et tags Git du dépôt `repo` (liste vide : cohérent)."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace")
+
+    def is_commit(ref):
+        return git("cat-file", "-e", f"{ref}^{{commit}}").returncode == 0
+
+    def is_ancestor(commit, ref):
+        return git("merge-base", "--is-ancestor", commit, ref).returncode == 0
+
+    problems = []
+    tags = sorted((t for t in git("tag", "-l", "v*").stdout.split() if VERSION_RE.match(t)), key=version_key)
+    latest = tags[-1] if tags else None
+    candidate = None
+    if release:
+        if not VERSION_RE.match(release):
+            return [f"{RELEASE_ENV}={release!r} : format attendu vX.Y.Z"]
+        if release not in tags:  # tag déjà créé : mode publication sans effet, contrôles stricts
+            if latest and version_key(release) <= version_key(latest):
+                problems.append(f"{release} : version candidate non supérieure au dernier tag {latest}")
+            candidate = release
+    newest = candidate or latest
+
+    # Découpage : « Non publié » puis une section par version, dans l'ordre décroissant
+    headings = re.findall(r"^## .*$", changelog, re.MULTILINE)
+    if not headings or headings[0] != "## Non publié":
+        problems.append("« ## Non publié » doit être la première section du CHANGELOG")
+    blocks, versions = {}, []
+    for part in re.split(r"(?m)^(?=## )", changelog):
+        heading = part.split("\n", 1)[0]
+        if heading.startswith("## ["):
+            match = SECTION_RE.match(heading)
+            if not match:
+                problems.append(f"titre de version mal formé : {heading!r} (attendu « ## [X.Y.Z] — AAAA-MM-JJ »)")
+                continue
+            version = f"v{match.group(1)}"
+            if version in blocks:
+                problems.append(f"{version} : section en double")
+            blocks[version] = part
+            versions.append(version)
+    unreleased = changelog.split("\n## [", 1)[0]
+    if versions != sorted(versions, key=version_key, reverse=True):
+        problems.append(f"sections de version non classées de la plus récente à la plus ancienne : {versions}")
+    if candidate and (not versions or versions[0] != candidate):
+        problems.append(f"{candidate} : la version candidate doit être la première section de version")
+
+    for version in versions:
+        if version not in tags and version != candidate:
+            problems.append(f"{version} : section sans tag Git (version candidate : mode {RELEASE_ENV}={version})")
+    for name, text in (("CHANGELOG.md", changelog), ("README.md", readme)):
+        for mention in sorted(set(re.findall(r"`(v\d+\.\d+\.\d+)`", text))):
+            if mention not in tags and mention != candidate:
+                problems.append(f"{name} : {mention} mentionnée mais absente des tags Git")
+    if newest and f"Dernière version publiée (tag Git) : **`{newest}`**" not in readme:
+        problems.append(f"README.md : la dernière version annoncée doit être {newest}")
+
+    for commit in sorted(set(re.findall(r"`([0-9a-f]{7})`", changelog))):
+        if not is_commit(commit):
+            problems.append(f"commit {commit} mentionné mais inexistant")
+
+    for tag in tags:
+        tagged = git("rev-parse", f"{tag}^{{commit}}").stdout.strip()
+        if git("cat-file", "-t", f"refs/tags/{tag}").stdout.strip() != "tag":
+            problems.append(f"{tag} : tag léger ; un tag de version doit être annoté (git tag -a)")
+        if not is_ancestor(tagged, "HEAD"):
+            problems.append(f"{tag} : le commit du tag n'appartient pas à l'historique de HEAD")
+        block = blocks.get(tag)
+        if block is None:
+            problems.append(f"{tag} : tag absent du CHANGELOG")
+            continue
+        by_hash = f"Tag `{tag}` (commit `{tagged[:7]}`)"
+        by_publication = f"Tag `{tag}` {PUBLICATION_COMMIT}"
+        if by_hash in block:
+            pass
+        elif by_publication in block:
+            published = git("show", f"{tagged}:CHANGELOG.md").stdout
+            if f"## [{tag[1:]}]" not in published or by_publication not in published:
+                problems.append(f"{tag} : « {PUBLICATION_COMMIT} » exige que le commit du tag contienne cette "
+                                f"section (tag posé sur un autre commit ?)")
+        else:
+            problems.append(f"{tag} : ligne « Tag `{tag}` (commit `{tagged[:7]}`) » ou « {by_publication} » absente "
+                            f"ou empreinte incorrecte")
+        for commit in re.findall(r"`([0-9a-f]{7})`", block):
+            if is_commit(commit) and not is_ancestor(commit, tagged):
+                problems.append(f"{tag} : le commit {commit} cité n'est pas inclus dans ce tag")
+
+    if candidate and candidate in blocks:
+        block = blocks[candidate]
+        if f"Tag `{candidate}` {PUBLICATION_COMMIT}" not in block:
+            problems.append(f"{candidate} : ligne « Tag `{candidate}` {PUBLICATION_COMMIT} » absente")
+        for commit in re.findall(r"`([0-9a-f]{7})`", block):
+            if is_commit(commit) and (not is_ancestor(commit, "HEAD") or (latest and is_ancestor(commit, latest))):
+                problems.append(f"{candidate} : le commit {commit} cité n'est pas un nouveau commit de HEAD")
+    elif candidate:
+        problems.append(f"{candidate} : section « ## [{candidate[1:]}] — AAAA-MM-JJ » absente du CHANGELOG")
+
+    for commit in re.findall(r"`([0-9a-f]{7})`", unreleased):
+        if not is_commit(commit):
+            continue
+        if latest and is_ancestor(commit, latest):
+            problems.append(f"Non publié : le commit {commit} est déjà contenu dans {latest}")
+        if candidate and is_ancestor(commit, "HEAD"):
+            problems.append(f"Non publié : le commit {commit} serait publié dans {candidate} (à déplacer)")
+    return problems
+
+
+class ReleaseProcessTests(unittest.TestCase):
+    """Mécanisme de publication, sur des dépôts Git temporaires (jamais de tag dans le dépôt réel)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="copier-release-test-")
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.count = 0
+
+    def git(self, repo, *args):
+        result = subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                 "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false", "-c", "core.autocrlf=false",
+                                 "-c", "core.hooksPath=", *args], cwd=repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def write(self, repo, changelog, readme):
+        (repo / "CHANGELOG.md").write_text(changelog, encoding="utf-8", newline="\n")
+        (repo / "README.md").write_text(readme, encoding="utf-8", newline="\n")
+
+    def commit(self, repo, message):
+        (repo / "code.txt").write_text(message + "\n", encoding="utf-8", newline="\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", message)
+        return self.git(repo, "rev-parse", "--short=7", "HEAD")
+
+    @staticmethod
+    def changelog(sections, unreleased="Aucun changement non publié.\n"):
+        text = "# Changelog\n\n## Non publié\n\n" + unreleased
+        for version, body in sections:
+            text += f"\n## [{version}] — 2026-11-23\n\n{body}\n"
+        return text
+
+    @staticmethod
+    def readme(version):
+        return f"> Dernière version publiée (tag Git) : **`{version}`**.\n"
+
+    def published_repo(self):
+        """v0.1.0 publiée (tag annoté, empreinte), puis un nouveau commit `feature` non publié."""
+        self.count += 1
+        repo = self.base / f"depot-{self.count}"
+        repo.mkdir()
+        self.git(repo, "init", "-q")
+        first = self.commit(repo, "feat: première version")
+        self.git(repo, "tag", "-a", "v0.1.0", "-m", "Version 0.1.0")
+        self.v010 = ("0.1.0", f"Tag `v0.1.0` (commit `{first}`).\n\n- `{first}` — Première version.")
+        self.write(repo, self.changelog([self.v010]), self.readme("v0.1.0"))
+        feature = self.commit(repo, "feat: amélioration")
+        return repo, feature
+
+    def candidate(self, repo, feature, line=None, unreleased="Aucun changement non publié.\n"):
+        """Section v0.2.0 préparée dans la copie de travail (pas encore commitée)."""
+        line = line or f"Tag `v0.2.0` {PUBLICATION_COMMIT} : « Version 0.2.0 »."
+        changelog = self.changelog([("0.2.0", f"{line}\n\n- `{feature}` — Amélioration."), self.v010], unreleased)
+        self.write(repo, changelog, self.readme("v0.2.0"))
+        return changelog, self.readme("v0.2.0")
+
+    def problems(self, repo, release=None):
+        return release_problems(repo, (repo / "CHANGELOG.md").read_text(encoding="utf-8"),
+                                (repo / "README.md").read_text(encoding="utf-8"), release)
+
+    def test_published_version_with_valid_tag(self):
+        repo, _ = self.published_repo()
+        self.assertEqual(self.problems(repo), [])
+        self.assertEqual(self.problems(repo, "v0.1.0"), [], "mode publication sur une version déjà taguée : sans effet")
+
+    def test_candidate_without_tag_is_accepted_only_in_release_mode(self):
+        repo, feature = self.published_repo()
+        self.candidate(repo, feature)
+        self.assertEqual(self.problems(repo, "v0.2.0"), [], "avant le commit de publication")
+        publication = self.commit(repo, "chore: préparer v0.2.0")
+        self.assertEqual(self.problems(repo, "v0.2.0"), [], "commit de publication, avant le tag")
+        # Tag annoté sur le commit validé : cohérent SANS mode publication, et sans aucune modification
+        self.git(repo, "tag", "-a", "v0.2.0", publication, "-m", "Version 0.2.0")
+        self.assertEqual(self.problems(repo), [], "après le tag")
+        self.assertEqual(self.problems(repo, "v0.2.0"), [])
+        # Plus tard, un commit correctif sur la branche : le tag reste cohérent ; l'empreinte peut être ajoutée
+        self.commit(repo, "fix: correctif après publication")
+        self.assertEqual(self.problems(repo), [])
+        text = (repo / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.write(repo, text.replace(f"Tag `v0.2.0` {PUBLICATION_COMMIT}", f"Tag `v0.2.0` (commit `{publication}`)"),
+                   self.readme("v0.2.0"))
+        self.assertEqual(self.problems(repo), [])
+
+    def test_announced_version_without_tag_and_without_release_mode_is_rejected(self):
+        repo, feature = self.published_repo()
+        self.candidate(repo, feature)
+        problems = self.problems(repo)
+        self.assertIn("v0.2.0 : section sans tag Git (version candidate : mode GENERATOR_RELEASE=v0.2.0)", problems)
+        self.assertIn("CHANGELOG.md : v0.2.0 mentionnée mais absente des tags Git", problems)
+        self.assertIn("README.md : la dernière version annoncée doit être v0.1.0", problems)
+
+    def test_inconsistent_versions_and_tags_are_rejected(self):
+        def expect(problems, fragment):
+            self.assertTrue(any(fragment in p for p in problems), f"{fragment!r} attendu dans {problems}")
+
+        with self.subTest("format du mode publication"):
+            repo, feature = self.published_repo()
+            self.candidate(repo, feature)
+            expect(self.problems(repo, "0.2"), "format attendu vX.Y.Z")
+        with self.subTest("version candidate non supérieure au dernier tag"):
+            repo, feature = self.published_repo()
+            self.candidate(repo, feature)
+            expect(self.problems(repo, "v0.0.9"), "non supérieure au dernier tag v0.1.0")
+        with self.subTest("mode publication sur une autre version que la section préparée"):
+            repo, feature = self.published_repo()
+            self.candidate(repo, feature)
+            problems = self.problems(repo, "v0.3.0")
+            expect(problems, "v0.3.0 : section « ## [0.3.0] — AAAA-MM-JJ » absente")
+            expect(problems, "v0.2.0 : section sans tag Git")
+        with self.subTest("candidate avec une empreinte (impossible dans son propre commit)"):
+            repo, feature = self.published_repo()
+            self.candidate(repo, feature, line=f"Tag `v0.2.0` (commit `{feature}`) : « Version 0.2.0 ».")
+            expect(self.problems(repo, "v0.2.0"), f"ligne « Tag `v0.2.0` {PUBLICATION_COMMIT} » absente")
+        with self.subTest("commit laissé dans « Non publié » alors qu'il serait publié"):
+            repo, feature = self.published_repo()
+            self.candidate(repo, feature, unreleased=f"- `{feature}` — Amélioration.\n")
+            expect(self.problems(repo, "v0.2.0"), f"Non publié : le commit {feature} serait publié dans v0.2.0")
+        with self.subTest("tag léger"):
+            repo, feature = self.published_repo()
+            self.candidate(repo, feature)
+            publication = self.commit(repo, "chore: préparer v0.2.0")
+            self.git(repo, "tag", "v0.2.0", publication)
+            expect(self.problems(repo), "v0.2.0 : tag léger")
+        with self.subTest("tag posé sur un commit qui ne contient pas la section"):
+            repo, feature = self.published_repo()
+            self.git(repo, "tag", "-a", "v0.2.0", feature, "-m", "Version 0.2.0")
+            self.candidate(repo, feature)
+            self.commit(repo, "chore: préparer v0.2.0")
+            expect(self.problems(repo), "exige que le commit du tag contienne cette section")
+        with self.subTest("empreinte incorrecte"):
+            repo, feature = self.published_repo()
+            self.candidate(repo, feature, line=f"Tag `v0.2.0` (commit `{feature}`) : « Version 0.2.0 ».")
+            publication = self.commit(repo, "chore: préparer v0.2.0")
+            self.git(repo, "tag", "-a", "v0.2.0", publication, "-m", "Version 0.2.0")
+            expect(self.problems(repo), "empreinte incorrecte")
+        with self.subTest("tag absent du CHANGELOG"):
+            repo, feature = self.published_repo()
+            self.git(repo, "tag", "-a", "v0.2.0", feature, "-m", "Version 0.2.0")
+            expect(self.problems(repo), "v0.2.0 : tag absent du CHANGELOG")
+        with self.subTest("sections mal classées"):
+            repo, feature = self.published_repo()
+            changelog, readme = self.candidate(repo, feature)
+            head, v020, v010 = re.split(r"(?m)^(?=## \[)", changelog)
+            expect(release_problems(repo, head + v010 + v020, readme, "v0.2.0"), "non classées")
+
+
 class RootDocumentationTests(unittest.TestCase):
     """README.md, CLAUDE.md et CHANGELOG.md à la racine : contenu et cohérence avec Git et le code."""
 
     @classmethod
     def setUpClass(cls):
         cls.docs = {name: (REPO_ROOT / name).read_text(encoding="utf-8") for name in ROOT_DOCS}
-        cls.tags = subprocess.run(["git", "tag", "-l", "v*"], cwd=REPO_ROOT, capture_output=True, text=True,
-                                  check=True).stdout.split()
-
-    def git(self, *args):
-        return subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True)
 
     def test_sections_are_present(self):
         expected = {
@@ -560,7 +834,7 @@ class RootDocumentationTests(unittest.TestCase):
                           "### Premières étapes dans le projet généré", "## Mettre à jour un projet généré",
                           "## Tester le générateur", "## Limites connues"],
             "CLAUDE.md": ["## Versions et publication", "## Précautions pour les mises à jour Copier",
-                          "## Avant une publication (tag)", "## Règles du générateur"],
+                          "## Avant une publication (tag)", "## Publier une version", "## Règles du générateur"],
             "CHANGELOG.md": ["## Non publié", "### Améliorations", "### Corrections",
                              "### Changements nécessitant une intervention manuelle", "### Limitations connues"],
         }
@@ -569,32 +843,15 @@ class RootDocumentationTests(unittest.TestCase):
                 with self.subTest(document=name, section=heading):
                     self.assertIn(f"\n{heading}\n", self.docs[name])
 
-    def test_changelog_matches_git(self):
-        changelog = self.docs["CHANGELOG.md"]
-        for version in re.findall(r"^## \[(\d+\.\d+\.\d+)\]", changelog, re.MULTILINE):
-            with self.subTest(version=version):
-                self.assertIn(f"v{version}", self.tags, "version du CHANGELOG = tag Git existant")
-        for tag in set(re.findall(r"`(v\d+\.\d+\.\d+)`", changelog)):
-            self.assertIn(tag, self.tags, f"{tag} mentionné mais absent de Git")
-        for tag in self.tags:
-            self.assertIn(f"## [{tag[1:]}]", changelog, f"tag {tag} absent du CHANGELOG")
-            commit = self.git("rev-parse", "--short=7", f"{tag}^{{commit}}").stdout.strip()
-            self.assertIn(f"Tag `{tag}` (commit `{commit}`)", changelog)
-        for commit in set(re.findall(r"`([0-9a-f]{7})`", changelog)):
-            with self.subTest(commit=commit):
-                self.assertEqual(self.git("cat-file", "-e", f"{commit}^{{commit}}").returncode, 0,
-                                 "commit mentionné inexistant")
-        unreleased = changelog.split("## [")[0]
-        latest = sorted(self.tags, key=lambda t: tuple(map(int, t[1:].split("."))))[-1]
-        for commit in re.findall(r"`([0-9a-f]{7})`", unreleased):
-            with self.subTest(non_publie=commit):
-                self.assertNotEqual(self.git("merge-base", "--is-ancestor", commit, latest).returncode, 0,
-                                    "un commit « Non publié » ne doit pas être contenu dans un tag")
+    def test_changelog_readme_and_tags_are_consistent(self):
+        """Contrôles stricts ; seule exception : version candidate déclarée par GENERATOR_RELEASE."""
+        release = os.getenv(RELEASE_ENV) or None
+        problems = release_problems(REPO_ROOT, self.docs["CHANGELOG.md"], self.docs["README.md"], release)
+        hint = "" if release else f" (version candidate non encore taguée : définir {RELEASE_ENV}=vX.Y.Z)"
+        self.assertEqual(problems, [], "incohérences de version" + hint)
 
-    def test_readme_matches_latest_tag_and_copier_version(self):
-        latest = sorted(self.tags, key=lambda t: tuple(map(int, t[1:].split("."))))[-1]
+    def test_readme_matches_copier_version(self):
         readme = self.docs["README.md"]
-        self.assertIn(f"Dernière version publiée (tag Git) : **`{latest}`**", readme)
         pinned = re.search(r"^copier==([\d.]+)$", (REPO_ROOT / "requirements-dev.txt").read_text(encoding="utf-8"),
                            re.MULTILINE).group(1)
         minimum = yaml.safe_load((REPO_ROOT / "copier.yml").read_text(encoding="utf-8"))["_min_copier_version"]

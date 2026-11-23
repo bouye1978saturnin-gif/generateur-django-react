@@ -3,11 +3,12 @@
 Générateur [Copier](https://copier.readthedocs.io/) qui crée un projet Django + React indépendant :
 React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLite ou PostgreSQL.
 
-> **Versions.** Dernière version publiée (tag Git) : **`v0.5.0`** (initialisation sécurisée de `backend/.env`).
-> La branche principale contient en plus des changements **non publiés** : fins de ligne LF imposées,
-> diagnostic après mise à jour (`scripts/check_update.py`), protection des paramètres structurants et
-> ajout des nouvelles variables d'environnement (`init_env.py --add-missing`). Ils ne seront disponibles
-> pour les projets générés qu'à partir de la prochaine version taguée. Voir [CHANGELOG.md](CHANGELOG.md).
+> **Versions.** Dernière version publiée (tag Git) : **`v0.6.0`** (mises à jour Copier sécurisées :
+> diagnostic `scripts/check_update.py`, paramètres structurants protégés, `init_env.py --add-missing`,
+> fins de ligne LF). Les commits ajoutés ensuite sur la branche principale sont des
+> changements **non publiés** : ils ne sont disponibles pour les projets qu'à partir de la version taguée
+> suivante.
+> Voir [CHANGELOG.md](CHANGELOG.md).
 
 ## Paramètres
 
@@ -78,7 +79,7 @@ copier --version
 ### Version taguée ou commit non tagué
 
 Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (aujourd'hui
-`v0.5.0`), et non depuis l'état courant du dépôt. C'est le comportement attendu pour un projet réel :
+`v0.6.0`), et non depuis l'état courant du dépôt. C'est le comportement attendu pour un projet réel :
 
 - un projet généré depuis un **tag** pourra être mis à jour vers une version plus récente ;
 - un projet généré depuis un **commit non tagué** (`--vcs-ref HEAD`) ne peut pas être mis à jour vers
@@ -92,7 +93,7 @@ Les commandes se lancent **depuis le dossier du générateur**. Toujours désign
 copier copy "$PWD" ..\gestion-stock
 
 # Version précise
-copier copy --vcs-ref v0.5.0 "$PWD" ..\gestion-stock
+copier copy --vcs-ref v0.6.0 "$PWD" ..\gestion-stock
 
 # Non interactif, SQLite
 copier copy --defaults -d project_name=gestion-stock -d "app_display_name=Gestion de stock" `
@@ -143,8 +144,8 @@ virtuel, dépendances, base, frontend) est décrite dans le `README.md` du proje
 
 Résumé ; la procédure complète, les contrôles et la récupération sont dans le `README.md` du projet
 généré (section « Mettre à jour un projet généré »). Les outils `scripts/check_update.py` et
-`init_env.py --add-missing` sont présents dans les projets à partir de la prochaine version publiée ;
-un projet plus ancien les reçoit lors de sa première mise à jour vers cette version.
+`init_env.py --add-missing` sont présents dans les projets à partir de `v0.6.0` ; un projet `v0.4.0` ou
+`v0.5.0` les reçoit lors de sa première mise à jour vers `v0.6.0`.
 
 ```powershell
 git status
@@ -171,7 +172,7 @@ python scripts/init_env.py --add-missing
 Les tests génèrent les projets dans des dossiers temporaires indépendants, hors du dépôt.
 
 ```powershell
-# Tests rapides (~45 min) : génération (4 projets), mise à jour Copier (E2.2), migrations concurrentes
+# Tests rapides (~1 h) : génération (4 projets), mise à jour Copier (E2.2), migrations concurrentes
 # (E2.3), diagnostic check_update (E2.4), verrou structurel (E2.4), variables d'environnement (E2.5),
 # documentation (E2.6), mise à jour des vraies versions v0.4.0 / v0.5.0 (E2.7)
 python -m unittest discover -s tests -v
@@ -182,6 +183,9 @@ $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item 
 
 # Un seul fichier de tests
 python -m unittest discover -s tests -p "test_structure_lock.py" -v
+
+# Version candidate préparée mais pas encore taguée (voir « Publier une version » dans CLAUDE.md)
+$env:GENERATOR_RELEASE = "v0.6.0"; python -m unittest discover -s tests -p "test_documentation.py" -v; Remove-Item Env:GENERATOR_RELEASE
 ```
 
 Projets PostgreSQL :
@@ -215,6 +219,9 @@ Projets PostgreSQL :
 - `frontend/.env` n'est pas géré par les scripts (signalement seulement).
 - Projets générés avec `copier copy . …` : chaque mise à jour exige le contournement décrit plus haut
   (`_src_path` relatif). Le comportement de Copier n'est pas corrigé, seulement évité.
+- Le générateur n'a pas encore de dépôt Git distant : les projets enregistrent son chemin **local absolu**.
+  Déplacer ou renommer le dossier du générateur, ou mettre à jour depuis un autre poste, fait échouer
+  `copier update` (sans modifier le projet).
 - Première mise à jour des projets `v0.4.0` / `v0.5.0` sous Windows : modifications apparentes des fins de
   ligne dans `git status`, sans effet sur le contenu enregistré (testé : seuls les vrais changements sont
   commités). Les fichiers créés par l'utilisateur peuvent rester en CRLF dans la copie de travail.

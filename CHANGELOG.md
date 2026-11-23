@@ -11,8 +11,28 @@ corrections, changements nécessitant une intervention manuelle et limitations c
 
 ## Non publié
 
-Changements présents sur la branche principale après `v0.5.0`, **disponibles pour les projets
+Changements présents sur la branche principale après le dernier tag, **disponibles pour les projets
 seulement à partir de la prochaine version taguée**.
+
+Aucun changement non publié pour l'instant.
+
+---
+
+## [0.6.0] — 2026-11-23
+
+Tag `v0.6.0` (commit de publication) : « Version 0.6.0 : mises à jour Copier sécurisées ». Le tag annoté
+désigne le commit validé qui contient cette section ; son empreinte ne peut pas figurer dans ce commit.
+
+### Notes de version
+
+- **Mises à jour Copier encadrées** : diagnostic en lecture seule après `copier update`
+  (`scripts/check_update.py`), paramètres structurants (`project_name`, `package_name`, `database`)
+  protégés, nouvelles variables d'environnement ajoutées par `init_env.py --add-missing`, fins de ligne LF
+  imposées. Copier **9.19.1** minimum.
+- **Projets `v0.4.0` / `v0.5.0`** : première mise à jour vérifiée (SQLite et PostgreSQL, projets
+  personnalisés, données conservées). Suivre la procédure du `README.md` du projet généré, sur une branche
+  dédiée, après une sauvegarde de la base ; voir les interventions manuelles ci-dessous.
+- Aucun changement du code Django ou React, des migrations ni des dépendances du projet généré.
 
 ### Améliorations
 
@@ -36,24 +56,22 @@ seulement à partir de la prochaine version taguée**.
   `check_update.py` signale les variables manquantes.
 - `107da46` — Documentation (lot E2.6) : génération depuis un tag, procédure de mise à jour, récupération
   après incident, sauvegarde SQLite et PostgreSQL ; tests documentaires (`tests/test_documentation.py`).
-- Lot E2.7 : tests de mise à jour des **vraies** versions `v0.4.0` et `v0.5.0` vers la version courante
+- `09771a9` — Tests de mise à jour des **vraies** versions `v0.4.0` et `v0.5.0` vers la version courante
   (`tests/test_version_upgrade.py` : SQLite et PostgreSQL, projet non personnalisé, personnalisé, avec
   application métier ; copie de travail CRLF et PostgreSQL réel dans la suite complète) ; documentation de
   la génération par chemin absolu et des effets des fins de ligne sous Windows.
-
-### Corrections (documentation)
-
-- La génération documentée utilisait `copier copy . …` : Copier enregistre alors `_src_path: .`, et
-  `copier update` lancé depuis le projet échoue. Documentation corrigée (`copier copy "$PWD" …`).
 
 ### Corrections
 
 - `73c6dc6` — Le diagnostic n'utilise plus `git diff`, qui pouvait réécrire `.git/index` juste après
   une mise à jour : commandes Git de plomberie en lecture seule.
+- `09771a9` — Documentation : la génération utilisait `copier copy . …` ; Copier enregistre alors
+  `_src_path: .`, et `copier update` lancé depuis le projet échoue. Génération documentée avec un chemin
+  absolu (`copier copy "$PWD" …`).
 
 ### Changements nécessitant une intervention manuelle
 
-À la première mise à jour d'un projet `v0.4.0` ou `v0.5.0` vers la prochaine version publiée :
+À la première mise à jour d'un projet `v0.4.0` ou `v0.5.0` vers `v0.6.0` :
 
 - Le projet doit être un dépôt Git **propre** ; travailler sur une branche dédiée.
 - Après `copier update --skip-answered --defaults` : lancer `python scripts/check_update.py`, résoudre
@@ -86,6 +104,9 @@ seulement à partir de la prochaine version taguée**.
   répéter à chaque mise à jour des projets concernés.
 - PostgreSQL : la conservation des données lors de la mise à jour depuis `v0.4.0` / `v0.5.0` n'est vérifiée
   sur une base réelle que dans la suite complète, avec Docker.
+- Distribution : le générateur n'a pas de dépôt Git distant. Les projets enregistrent le chemin **local
+  absolu** du générateur (`_src_path`) : déplacer ou renommer son dossier, ou mettre à jour depuis un
+  autre poste, fait échouer `copier update`.
 
 ---
 
