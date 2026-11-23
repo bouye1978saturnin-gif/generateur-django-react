@@ -84,25 +84,42 @@ Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée**
 - un projet généré depuis un **commit non tagué** (`--vcs-ref HEAD`) ne peut pas être mis à jour vers
   le dernier tag : Copier refuse avec « You are downgrading… ». Réservé aux essais du mainteneur.
 
+Les commandes se lancent **depuis le dossier du générateur**. Toujours désigner le générateur par un
+**chemin absolu** (`"$PWD"` sous PowerShell) ou par une **URL Git**, jamais par `.` :
+
 ```powershell
 # Interactif : Copier pose les questions (dont la base de données) ; dernière version taguée
-copier copy . ..\gestion-stock
+copier copy "$PWD" ..\gestion-stock
 
 # Version précise
-copier copy --vcs-ref v0.5.0 . ..\gestion-stock
+copier copy --vcs-ref v0.5.0 "$PWD" ..\gestion-stock
 
 # Non interactif, SQLite
 copier copy --defaults -d project_name=gestion-stock -d "app_display_name=Gestion de stock" `
-  -d package_name=gestion_stock -d django_port=8100 -d react_port=5180 -d database=sqlite . ..\gestion-stock
+  -d package_name=gestion_stock -d django_port=8100 -d react_port=5180 -d database=sqlite "$PWD" ..\gestion-stock
 
 # Non interactif, PostgreSQL
 copier copy --defaults -d project_name=facturation-ia -d "app_display_name=Facturation IA" `
-  -d package_name=facturation_ia -d django_port=8200 -d react_port=5190 -d database=postgresql . ..\facturation-ia
+  -d package_name=facturation_ia -d django_port=8200 -d react_port=5190 -d database=postgresql "$PWD" ..\facturation-ia
 ```
 
 Aucune option `--trust` n'est nécessaire : le modèle n'exécute aucune commande. Le chemin (ou l'URL Git)
-du générateur est enregistré dans `.copier-answers.yml` du projet (`_src_path`) : il doit rester
-accessible pour les mises à jour.
+du générateur est enregistré **tel quel** dans `.copier-answers.yml` du projet (`_src_path`) : il doit
+rester accessible pour les mises à jour.
+
+> **Projets générés avec `copier copy . …`** (méthode documentée jusqu'à `v0.5.0`) : `_src_path` vaut `.`.
+> Copier interprète ce chemin depuis le dossier où `copier update` est lancé : depuis le projet, il échoue
+> sans rien modifier (« Unknown revision » quand `_src_path` vaut `.`, ou « Local template must be a
+> directory » pour un autre chemin relatif). **Contournement** (vérifié, sans modifier
+> `.copier-answers.yml`) : lancer la mise à jour depuis le dossier du générateur, en donnant le chemin
+> **absolu** du projet. Plus généralement, pour un `_src_path` relatif, la lancer depuis le dossier où
+> `copier copy` avait été exécuté. Ce contournement est à répéter à chaque mise à jour : il ne corrige pas
+> le comportement de Copier, il l'évite.
+
+```powershell
+# Depuis le dossier du générateur (projet ..\gestion-stock dont _src_path vaut « . »)
+copier update --skip-answered --defaults (Resolve-Path ..\gestion-stock).Path
+```
 
 ### Premières étapes dans le projet généré
 
@@ -142,6 +159,10 @@ python scripts/init_env.py --add-missing
 - Ne jamais utiliser `--conflict rej` (risque sur les migrations déjà appliquées), ni `-d` sur
   `project_name`, `package_name` ou `database` (refusé par le verrou structurel).
 - Relire et appliquer les migrations à la main, après une sauvegarde de la base.
+- Sous Windows, la **première** mise à jour d'un projet `v0.4.0` / `v0.5.0` (sans `.gitattributes`) peut
+  faire apparaître dans `git status` des dizaines de fichiers « modifiés » par leurs seules fins de ligne :
+  vérifier les vrais changements après `git add -A` avec `git diff --cached --name-status` (voir le
+  README du projet généré).
 
 ---
 
@@ -150,12 +171,13 @@ python scripts/init_env.py --add-missing
 Les tests génèrent les projets dans des dossiers temporaires indépendants, hors du dépôt.
 
 ```powershell
-# Tests rapides (~35 min) : génération (4 projets), mise à jour Copier (E2.2), migrations concurrentes
+# Tests rapides (~45 min) : génération (4 projets), mise à jour Copier (E2.2), migrations concurrentes
 # (E2.3), diagnostic check_update (E2.4), verrou structurel (E2.4), variables d'environnement (E2.5),
-# documentation (E2.6)
+# documentation (E2.6), mise à jour des vraies versions v0.4.0 / v0.5.0 (E2.7)
 python -m unittest discover -s tests -v
 
-# Tests complets : + npm ci, migrations, tests Django/React, lint, build, PostgreSQL réel (Docker)
+# Tests complets : + npm ci, migrations, tests Django/React, lint, build, PostgreSQL réel (Docker),
+# mises à jour depuis une copie de travail CRLF (core.autocrlf=true)
 $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item Env:GENERATOR_FULL
 
 # Un seul fichier de tests
@@ -191,5 +213,8 @@ Projets PostgreSQL :
   sont générés à la création. `--add-missing` (mise à jour) applique une classification plus stricte,
   non exhaustive : certaines variables sensibles doivent être renseignées à la main.
 - `frontend/.env` n'est pas géré par les scripts (signalement seulement).
-- La première mise à jour des projets `v0.4.0` / `v0.5.0` vers une version imposant les fins de ligne LF
-  n'est pas encore couverte par les tests (lot prévu E2.7).
+- Projets générés avec `copier copy . …` : chaque mise à jour exige le contournement décrit plus haut
+  (`_src_path` relatif). Le comportement de Copier n'est pas corrigé, seulement évité.
+- Première mise à jour des projets `v0.4.0` / `v0.5.0` sous Windows : modifications apparentes des fins de
+  ligne dans `git status`, sans effet sur le contenu enregistré (testé : seuls les vrais changements sont
+  commités). Les fichiers créés par l'utilisateur peuvent rester en CRLF dans la copie de travail.

@@ -58,7 +58,8 @@ CHECK_COMMAND = "python scripts/check_update.py"
 ADD_MISSING_COMMAND = "python scripts/init_env.py --add-missing"
 MIGRATION_CHECK_COMMANDS = ["cd backend", "python manage.py makemigrations --check --dry-run",
                             "python manage.py migrate --plan", "cd .."]
-VALIDATE_COMMANDS = ["git status", "git add -A", 'git commit -m "chore: mise à jour du modèle"',
+VALIDATE_COMMANDS = ["git status", "git add -A", "git diff --cached --name-status",
+                     'git commit -m "chore: mise à jour du modèle"',
                      "python scripts/check_update.py --ref main", "git switch main", "git merge mise-a-jour-modele"]
 STASH_COMMANDS = ['git stash push --include-untracked -m "mise-a-jour-abandonnee"', "git stash list",
                   "git stash show --include-untracked --stat 'stash@{0}'", "git switch main",
@@ -160,7 +161,8 @@ class DocumentationChecks:
     # 1. Sections essentielles
     def test_sections_are_present(self):
         for heading in ("### 0. Projet tout juste généré : le versionner", "## Mettre à jour un projet généré",
-                        "### Prérequis", "### Procédure", "### Sécurité des mises à jour",
+                        "### Prérequis", "### Procédure", "### Première mise à jour sous Windows : fins de ligne",
+                        "### Sécurité des mises à jour",
                         "### Variables d'environnement : création et mise à jour",
                         "### Migrations Django après une mise à jour", "### Sauvegarder et restaurer la base",
                         "## Récupérer après une mise à jour problématique"):
@@ -286,7 +288,11 @@ class DocumentationChecks:
                         "Ne jamais versionner, afficher ni partager", "Ne jamais y copier un secret d'un autre projet",
                         "**ne restaure pas**", "ne jamais utiliser `git reset --hard`", "**non exhaustive**",
                         "`python manage.py check` ne détecte **pas** les conflits de migrations",
-                        "Ne jamais lancer `makemigrations --merge` ni `migrate` sans avoir relu"):
+                        "Ne jamais lancer `makemigrations --merge` ni `migrate` sans avoir relu",
+                        "Ne pas modifier `.copier-answers.yml` : lancer la mise à jour depuis le dossier où "
+                        "`copier copy` avait été exécuté",
+                        "des **dizaines de fichiers « modifiés »** alors que leur contenu est inchangé",
+                        "Ne pas modifier la configuration Git globale"):
             with self.subTest(avertissement=warning):
                 self.assertIn(warning, readme)
         for rule in ("Ne jamais contourner le verrou structurel", "Ne jamais modifier `.copier-answers.yml` à la main",
@@ -615,14 +621,21 @@ class RootDocumentationTests(unittest.TestCase):
                     if line.startswith(("copier copy", "copier update")):
                         for option in long_options(line):
                             self.assertIn(option, usage[line.split()[1]])
+                    if line.startswith("copier copy"):  # E2.7 : jamais « . » comme source (_src_path relatif)
+                        self.assertNotRegex(line, r"\s\.\s", "générer avec un chemin absolu (\"$PWD\") ou une URL")
                     if line.startswith("copier update"):
                         self.assertNotRegex(line, r"\s(-d|--data|--data-file)\s")
                     if line == "copier --version":
                         self.assertIn("--version", help_text(COPIER_CLI + ["--help"]))
         readme, claude = normalized(self.docs["README.md"]), normalized(self.docs["CLAUDE.md"])
         for warning in ("**`copier update` ne garantit pas une fusion sans conflit**",
-                        "ne jamais le versionner ni le partager", "changements **non publiés**"):
+                        "ne jamais le versionner ni le partager", "changements **non publiés**",
+                        "jamais par `.`", "le comportement de Copier, il l'évite",
+                        "git diff --cached --name-status"):
             self.assertIn(warning, readme)
+        commands = command_lines(self.docs["README.md"])
+        self.assertIn('copier copy "$PWD" ..\\gestion-stock', commands)
+        self.assertIn("copier update --skip-answered --defaults (Resolve-Path ..\\gestion-stock).Path", commands)
         self.assertIn("**Code développé ≠ version publiée.**", claude)
         self.assertIn("**Jamais** de tag sans décision explicite", claude)
 

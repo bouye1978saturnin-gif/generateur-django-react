@@ -14,6 +14,7 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 | `tests/test_update.py`, `tests/test_update_migrations.py` | `copier update` : personnalisations (E2.2), migrations concurrentes (E2.3) |
 | `tests/test_check_update.py`, `tests/test_structure_lock.py` | Diagnostic (E2.4-A), verrou structurel (E2.4-B) |
 | `tests/test_env_sync.py`, `tests/test_documentation.py` | Variables d'environnement (E2.5), documentation (E2.6) |
+| `tests/test_version_upgrade.py` | Mise à jour des vraies versions publiées vers la version courante (E2.7) |
 | `requirements-dev.txt` | Outillage du générateur (copier) — ne pas mélanger avec `template/backend/requirements.txt` |
 | `CHANGELOG.md` | Versions publiées (tags) et changements non publiés ; notes d'intervention manuelle |
 
@@ -59,8 +60,11 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
   du propriétaire, jamais déplacé ni supprimé une fois publié, jamais posé sur un commit non validé.
 - Publier un tag (`git push origin v0.6.0`) est une décision du propriétaire, après mise à jour de
   `CHANGELOG.md` (section de version, interventions manuelles, limites).
-- Tester l'état courant (non tagué) : `copier copy --vcs-ref HEAD . ..\essai`. Un projet ainsi généré
+- Tester l'état courant (non tagué) : `copier copy --vcs-ref HEAD "$PWD" ..\essai`. Un projet ainsi généré
   ne doit pas être distribué : il ne pourra pas être mis à jour vers le dernier tag (« downgrading »).
+- Toujours documenter la génération avec un chemin **absolu** (`"$PWD"`) ou une URL Git, jamais `.` :
+  Copier enregistre `_src_path` tel quel, et un chemin relatif fait échouer `copier update` lancé depuis
+  le projet (contournement documenté dans les README, testé par `tests/test_version_upgrade.py`).
 
 ## Précautions pour les mises à jour Copier
 
@@ -86,13 +90,15 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v                       # tests rapides (~35 min)
 $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item Env:GENERATOR_FULL
-copier copy . ..\mon-projet                                   # générer un projet (dernier tag)
-copier copy --vcs-ref HEAD . ..\essai                         # essayer l'état courant (non distribuable)
+copier copy "$PWD" ..\mon-projet                              # générer un projet (dernier tag)
+copier copy --vcs-ref HEAD "$PWD" ..\essai                    # essayer l'état courant (non distribuable)
 ```
 
 ## Avant une publication (tag)
 
-- [ ] Tests rapides et complets verts, PostgreSQL réel compris (Docker, `GENERATOR_BACKEND_PYTHON`)
+- [ ] Tests rapides et complets verts, PostgreSQL réel compris (Docker, `GENERATOR_BACKEND_PYTHON`), dont
+      `tests/test_version_upgrade.py` : mise à jour depuis **chaque** version publiée vers la nouvelle
+      (ajouter la nouvelle version à `SOURCES` une fois publiée)
 - [ ] `CHANGELOG.md` : section de version, interventions manuelles, limites connues
 - [ ] Documentation (README racine, `template/README.md.jinja`) à jour ; tests `test_documentation.py` verts
 - [ ] Décision explicite du propriétaire pour créer et publier le tag

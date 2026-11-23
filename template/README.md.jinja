@@ -268,7 +268,17 @@ des fichiers : conflits, migrations, variables sensibles, sauvegarde et commit r
 - Copier **9.19.1** ou plus récent (`copier --version`) et l'environnement virtuel du projet activé
   (`.venv\Scripts\activate`) : `check_update.py` interroge Django.
 - Le générateur doit être accessible au chemin ou à l'URL enregistrés dans `.copier-answers.yml`
-  (`_src_path`).
+  (`_src_path`). Si `_src_path` est **relatif** (par exemple `.`, quand le projet a été généré avec
+  `copier copy . …`), Copier l'interprète depuis le dossier où la mise à jour est lancée : depuis le projet,
+  elle échoue sans rien modifier (« Unknown revision » pour `.`, « Local template must be a directory » pour
+  un autre chemin relatif). Ne pas modifier
+  `.copier-answers.yml` : lancer la mise à jour depuis le dossier où `copier copy` avait été exécuté (le
+  dossier du générateur pour `.`), avec le chemin **absolu** du projet, à chaque mise à jour. Exemple pour
+  ce projet placé à côté du générateur (`..\{{ project_name }}`), depuis le dossier du générateur :
+
+```powershell
+copier update --skip-answered --defaults (Resolve-Path ..\{{ project_name }}).Path
+```
 - Un dépôt Git **propre** : Copier refuse de mettre à jour un projet avec des modifications non validées
   ou des fichiers non suivis.
 
@@ -395,11 +405,32 @@ branche notée à l'étape 2) :
 ```powershell
 git status
 git add -A
+git diff --cached --name-status
 git commit -m "chore: mise à jour du modèle"
 python scripts/check_update.py --ref main
 git switch main
 git merge mise-a-jour-modele
 ```
+
+`git diff --cached --name-status` (après `git add -A`) liste exactement ce qui sera enregistré : c'est la
+référence pour vérifier la mise à jour, plus fiable que `git status` (voir ci-dessous).
+
+### Première mise à jour sous Windows : fins de ligne
+
+Les projets générés avant l'ajout de `.gitattributes` (`v0.4.0`, `v0.5.0`) n'imposent pas les fins de ligne.
+Avec Git for Windows (`core.autocrlf=true` par défaut), un clone ou un autre poste obtient une copie de
+travail en CRLF. La première mise à jour qui apporte `.gitattributes` réécrit alors en LF les fichiers du
+modèle :
+
+- `git status` peut afficher des **dizaines de fichiers « modifiés »** alors que leur contenu est inchangé
+  (seules les fins de ligne diffèrent dans la copie de travail) ;
+- `git add -A` peut afficher des avertissements « CRLF will be replaced by LF » : ils sont attendus ;
+- après `git add -A`, `git diff --cached --name-status` ne liste que les **vrais** changements, et le commit
+  n'enregistre qu'eux (vérifié par les tests du générateur) ;
+- les fichiers que vous avez créés peuvent rester en CRLF dans votre copie de travail : c'est sans effet sur
+  le dépôt (Git les enregistre en LF) et ils passeront en LF lors d'une prochaine extraction.
+
+Ne pas modifier la configuration Git globale pour « corriger » cet affichage : il disparaît après le commit.
 
 ### Sécurité des mises à jour
 

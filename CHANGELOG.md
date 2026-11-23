@@ -34,8 +34,17 @@ seulement à partir de la prochaine version taguée**.
 - `2fb6cb2` — `scripts/init_env.py` signale les variables d'environnement ajoutées par le modèle et
   `init_env.py --add-missing` les ajoute à `backend/.env` sans modifier les valeurs existantes ;
   `check_update.py` signale les variables manquantes.
-- Documentation (lot E2.6) : génération depuis un tag, procédure de mise à jour, récupération après
-  incident, sauvegarde SQLite et PostgreSQL ; tests documentaires (`tests/test_documentation.py`).
+- `107da46` — Documentation (lot E2.6) : génération depuis un tag, procédure de mise à jour, récupération
+  après incident, sauvegarde SQLite et PostgreSQL ; tests documentaires (`tests/test_documentation.py`).
+- Lot E2.7 : tests de mise à jour des **vraies** versions `v0.4.0` et `v0.5.0` vers la version courante
+  (`tests/test_version_upgrade.py` : SQLite et PostgreSQL, projet non personnalisé, personnalisé, avec
+  application métier ; copie de travail CRLF et PostgreSQL réel dans la suite complète) ; documentation de
+  la génération par chemin absolu et des effets des fins de ligne sous Windows.
+
+### Corrections (documentation)
+
+- La génération documentée utilisait `copier copy . …` : Copier enregistre alors `_src_path: .`, et
+  `copier update` lancé depuis le projet échoue. Documentation corrigée (`copier copy "$PWD" …`).
 
 ### Corrections
 
@@ -52,6 +61,13 @@ seulement à partir de la prochaine version taguée**.
 - Renseigner **à la main** les variables signalées « à configurer manuellement » (jamais de valeur
   d'exemple recopiée pour elles).
 - Relire et appliquer les migrations après une sauvegarde de la base.
+- Projet généré avec `copier copy . …` (`_src_path: .`) : lancer `copier update` depuis le dossier du
+  générateur avec le chemin absolu du projet (`(Resolve-Path ..\projet).Path`), à chaque mise à jour, sans
+  modifier `.copier-answers.yml`.
+- Windows (`core.autocrlf=true`), copie de travail en CRLF : `git status` peut afficher des dizaines de
+  fichiers modifiés par leurs seules fins de ligne ; vérifier avec `git diff --cached --name-status` après
+  `git add -A` (seuls les vrais changements sont enregistrés). Les fichiers de l'utilisateur peuvent rester
+  en CRLF dans la copie de travail, sans effet sur le dépôt.
 
 ### Limitations connues
 
@@ -66,8 +82,10 @@ seulement à partir de la prochaine version taguée**.
   variable sensible au nom atypique. `--add-missing` (mise à jour) est plus strict.
 - Une variable renommée par le modèle, ou dont la valeur d'exemple change, n'est jamais propagée aux
   `.env` existants. `frontend/.env` n'est pas géré (signalement seulement).
-- La première mise à jour des projets `v0.4.0` / `v0.5.0` vers une version qui impose les fins de ligne
-  LF n'est pas encore couverte par les tests (Windows, `core.autocrlf=true`).
+- `_src_path` relatif : le contournement évite le comportement de Copier sans le corriger ; il est à
+  répéter à chaque mise à jour des projets concernés.
+- PostgreSQL : la conservation des données lors de la mise à jour depuis `v0.4.0` / `v0.5.0` n'est vérifiée
+  sur une base réelle que dans la suite complète, avec Docker.
 
 ---
 
