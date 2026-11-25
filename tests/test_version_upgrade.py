@@ -85,6 +85,19 @@ def normalized_files(root):
             for p in root.rglob("*") if p.is_file()}
 
 
+def unused_directory(root, name):
+    """Chemin inexistant sous `root` : `name`, sinon `name-2`, `name-3`… (suffixe court, rien n'est supprimé).
+
+    Les tests d'une même classe partagent `root` : sans cela, un second `copier copy` viserait un projet
+    déjà généré et Copier demanderait une confirmation interactive (échec sans console).
+    """
+    candidate, number = root / name, 1
+    while candidate.exists():
+        number += 1
+        candidate = root / f"{name}-{number}"
+    return candidate
+
+
 def edit(path, text, position):
     """Modifie un fichier en respectant ses fins de ligne (LF ou CRLF)."""
     data = path.read_bytes()
@@ -177,7 +190,7 @@ class UpgradeChecks:
 
     def prepare(self, source, situation, clone=False):
         """Projet généré en `source`, versionné, personnalisé selon `situation` ; renvoie son état initial."""
-        origin = self.root / f"{source}-{situation}-{'clone' if clone else 'direct'}"
+        origin = unused_directory(self.root, f"{source}-{situation}-{'clone' if clone else 'direct'}")
         self.generate(origin, source)
         self.git(origin, "init", "-q")
         self.git(origin, "add", "-A")
@@ -469,6 +482,26 @@ class PostgresqlUpgradeTests(UpgradeChecks, unittest.TestCase):
         def names(*args):
             return set(subprocess.run([docker, *args], capture_output=True, text=True, timeout=60).stdout.split())
         return {"conteneurs": names("ps", "-a", "--format", "{{.Names}}"), "volumes": names("volume", "ls", "-q")}
+
+
+class UnusedDirectoryTests(unittest.TestCase):
+    """Non-régression E2.8 : deux préparations aux mêmes paramètres n'utilisent jamais le même dossier."""
+
+    def test_successive_preparations_use_distinct_new_directories(self):
+        with tempfile.TemporaryDirectory(prefix="copier-dir-test-") as tmp:
+            root = Path(tmp)
+            name = "v0.4.0-B-direct"
+            first = unused_directory(root, name)
+            self.assertEqual(first, root / name)
+            first.mkdir()  # comme copier copy lors de la première préparation
+            (first / "temoin.txt").write_text("premier projet", encoding="utf-8")
+            second = unused_directory(root, name)
+            self.assertEqual(second, root / f"{name}-2")
+            self.assertFalse(second.exists())
+            second.mkdir()
+            self.assertEqual(unused_directory(root, name), root / f"{name}-3")
+            # Rien n'est supprimé ni modifié pour résoudre la collision
+            self.assertEqual((first / "temoin.txt").read_text(encoding="utf-8"), "premier projet")
 
 
 class RelativeSourcePathTests(unittest.TestCase):
