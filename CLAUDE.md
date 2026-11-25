@@ -17,6 +17,7 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 | `tests/test_version_upgrade.py` | Mise à jour des vraies versions publiées vers la version courante (E2.7) |
 | `requirements-dev.txt` | Outillage du générateur (copier) — ne pas mélanger avec `template/backend/requirements.txt` |
 | `CHANGELOG.md` | Versions publiées (tags) et changements non publiés ; notes d'intervention manuelle |
+| `LICENSE` | Licence MIT du générateur (pas des projets générés) |
 
 ## Règles du générateur
 
@@ -101,6 +102,17 @@ copier copy --vcs-ref HEAD "$PWD" ..\essai                    # essayer l'état 
       (ajouter la nouvelle version à `SOURCES` une fois publiée)
 - [ ] `CHANGELOG.md` : section de version, interventions manuelles, limites connues
 - [ ] Documentation (README racine, `template/README.md.jinja`) à jour ; tests `test_documentation.py` verts
+- [ ] `LICENSE` présent ; prérequis (Python, Node.js exigé par Vite, Copier, Docker) cohérents entre le README
+      racine et `template/README.md.jinja`
+- [ ] Distribution publique : l'URL du README (`bouye1978saturnin-gif/generateur-django-react`) est celle du
+      dépôt réellement publié (jamais d'URL inventée ni de marqueur restant) ; génération et mise à jour depuis
+      cette URL vérifiées à la main après le push (non couvertes par les tests)
+- [ ] Date de la section de version du `CHANGELOG.md` = jour réel de création du tag, vérifiée juste avant le
+      commit définitif et le tag
+- [ ] Confidentialité avant le push : aucune adresse e-mail personnelle dans les auteurs, committers et taggers
+      (`git log --all --format='%an %ae %cn %ce'`, `git cat-file -p <tag>`) ni dans les fichiers suivis
+- [ ] Suites longues sous Windows : poste sur secteur, **couvercle ouvert**, sans mise en veille (une veille
+      provoque des `TimeoutExpired` à délai négatif, sans rapport avec le code)
 - [ ] Décision explicite du propriétaire pour créer et publier le tag
 
 ## Publier une version
@@ -122,7 +134,11 @@ candidate déclarée par `GENERATOR_RELEASE=vX.Y.Z`, strictement supérieure au 
    Puis `python -m unittest discover -s tests -p "test_documentation.py" -v` **sans** `GENERATOR_RELEASE`.
    Un tag publié n'est jamais déplacé ni supprimé ; « (commit de publication) » peut ensuite être remplacé
    par l'empreinte du commit du tag, dans un commit ultérieur.
-5. **Publier** (`git push origin vX.Y.Z`) : décision distincte du propriétaire.
+5. **Publier** (`git push origin vX.Y.Z`) : décision distincte du propriétaire. Première publication : pousser
+   aussi la branche (`git push origin main`) et les tags antérieurs déjà créés. Distribuer uniquement par Git
+   (dépôt ou `git archive`), jamais une copie ou une archive ZIP du dossier local : `template/` peut y contenir
+   des fichiers ignorés (`backend/.env`, `db.sqlite3`, `node_modules`). Avant un premier push public, vérifier
+   les adresses e-mail des auteurs de commits (`git log --format='%ae'`), publiées avec l'historique.
 
 ## Avant un commit
 

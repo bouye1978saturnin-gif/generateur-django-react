@@ -10,6 +10,9 @@ React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLit
 > suivante.
 > Voir [CHANGELOG.md](CHANGELOG.md).
 
+Distribué sous licence **MIT** (voir [LICENSE](LICENSE)). Les projets générés appartiennent à leurs
+auteurs, qui choisissent librement leur propre licence.
+
 ## Paramètres
 
 | Paramètre | Défaut | Règles |
@@ -47,6 +50,7 @@ repris par `DATABASE_URL` (interpolation `${...}`), ce qui évite toute incohér
 ├── copier.yml              Configuration du générateur (questions, validateurs, exclusions)
 ├── requirements-dev.txt    Outillage du générateur (copier 9.19.1)
 ├── CHANGELOG.md            Historique des versions et changements non publiés
+├── LICENSE                 Licence MIT du générateur
 ├── tests/                  Tests du générateur (génération dans des dossiers temporaires)
 └── template/               Code du projet généré (voir template/README.md.jinja)
 ```
@@ -59,11 +63,15 @@ Seuls les fichiers suffixés `.jinja` dans `template/` sont rendus par Jinja ; t
 
 ## Prérequis
 
-- Python 3.11+
+- Python 3.11+ (Copier et le backend Django 5.2 du projet généré)
 - Git (obligatoire : Copier lit le modèle via Git, et `copier update` exige que le projet soit un dépôt Git)
 - Copier **9.19.1** ou plus récent (version minimale imposée par `copier.yml`)
-- Node.js et npm pour le projet généré
+- Node.js **20.19+** ou **22.12+** et npm 10+ pour le frontend du projet généré (exigence de Vite 8 ;
+  Node.js 20.0 à 20.18 et 21.x ne conviennent pas)
 - Docker avec Compose v2 pour la base PostgreSQL locale des projets `postgresql` (facultatif)
+
+Installer Copier dans un environnement virtuel dédié (depuis le dossier du générateur, la version
+utilisée par les tests est épinglée dans `requirements-dev.txt`) :
 
 ```powershell
 python -m venv .venv
@@ -75,6 +83,36 @@ copier --version
 ---
 
 ## Générer un projet
+
+### Depuis le dépôt Git public (développeur externe)
+
+Méthode recommandée pour utiliser le générateur sans le modifier : Copier télécharge lui-même le modèle
+depuis son URL Git. Aucun clone manuel n'est nécessaire, et l'URL enregistrée dans le projet
+(`_src_path`) reste valable sur n'importe quel poste, ce qui permet ensuite `copier update`.
+
+Dépôt du générateur : <https://github.com/bouye1978saturnin-gif/generateur-django-react>
+(URL Git : `https://github.com/bouye1978saturnin-gif/generateur-django-react.git`). Les commandes se
+lancent depuis le dossier qui contiendra le projet.
+
+```powershell
+python -m venv .venv-copier
+.venv-copier\Scripts\activate
+python -m pip install copier==9.19.1
+git ls-remote --tags https://github.com/bouye1978saturnin-gif/generateur-django-react.git
+copier copy --vcs-ref v0.6.0 https://github.com/bouye1978saturnin-gif/generateur-django-react.git gestion-stock
+```
+
+- `git ls-remote --tags` liste les versions publiées ; `--vcs-ref` choisit la version (sans cette option :
+  dernière version taguée). Copier accepte aussi la forme courte
+  `gh:bouye1978saturnin-gif/generateur-django-react`.
+- Mise à jour ultérieure, **depuis le projet** : `copier update --skip-answered --defaults` (procédure
+  complète dans le `README.md` du projet généré, section « Mettre à jour un projet généré »).
+- Ne jamais générer depuis une **archive ZIP** du dépôt ou une copie de dossier : sans dépôt Git, Copier
+  ne connaît pas les versions taguées et le projet ne pourra pas être mis à jour ; une copie de dossier
+  local peut en outre contenir des fichiers ignorés par Git (`.env`, base locale, dépendances) qui
+  n'appartiennent pas au modèle.
+
+Les sections suivantes concernent le **dossier local** du générateur (mainteneur, ou clone Git complet).
 
 ### Version taguée ou commit non tagué
 
@@ -219,9 +257,12 @@ Projets PostgreSQL :
 - `frontend/.env` n'est pas géré par les scripts (signalement seulement).
 - Projets générés avec `copier copy . …` : chaque mise à jour exige le contournement décrit plus haut
   (`_src_path` relatif). Le comportement de Copier n'est pas corrigé, seulement évité.
-- Le générateur n'a pas encore de dépôt Git distant : les projets enregistrent son chemin **local absolu**.
-  Déplacer ou renommer le dossier du générateur, ou mettre à jour depuis un autre poste, fait échouer
-  `copier update` (sans modifier le projet).
+- Un projet généré depuis un **dossier local** du générateur enregistre son chemin absolu : déplacer ou
+  renommer ce dossier, ou mettre à jour depuis un autre poste, fait échouer `copier update` (sans modifier
+  le projet). Générer depuis l'**URL Git** du dépôt publié évite cette limite ; les mises à jour exigent
+  alors un accès réseau au dépôt.
+- Le parcours depuis l'URL Git publique n'est vérifiable qu'une fois le dépôt publié : les tests du
+  générateur utilisent des dépôts Git locaux.
 - Première mise à jour des projets `v0.4.0` / `v0.5.0` sous Windows : modifications apparentes des fins de
   ligne dans `git status`, sans effet sur le contenu enregistré (testé : seuls les vrais changements sont
   commités). Les fichiers créés par l'utilisateur peuvent rester en CRLF dans la copie de travail.

@@ -18,13 +18,16 @@ Aucun changement non publié pour l'instant.
 
 ---
 
-## [0.6.0] — 2026-11-23
+## [0.6.0] — 2026-11-26
 
 Tag `v0.6.0` (commit de publication) : « Version 0.6.0 : mises à jour Copier sécurisées ». Le tag annoté
 désigne le commit validé qui contient cette section ; son empreinte ne peut pas figurer dans ce commit.
 
 ### Notes de version
 
+- **Première version distribuée publiquement**, sous licence MIT (`LICENSE`). Génération recommandée
+  depuis l'URL Git du dépôt publié (`copier copy --vcs-ref v0.6.0 <URL Git> …`), qui permet ensuite
+  `copier update` depuis n'importe quel poste.
 - **Mises à jour Copier encadrées** : diagnostic en lecture seule après `copier update`
   (`scripts/check_update.py`), paramètres structurants (`project_name`, `package_name`, `database`)
   protégés, nouvelles variables d'environnement ajoutées par `init_env.py --add-missing`, fins de ligne LF
@@ -32,42 +35,50 @@ désigne le commit validé qui contient cette section ; son empreinte ne peut pa
 - **Projets `v0.4.0` / `v0.5.0`** : première mise à jour vérifiée (SQLite et PostgreSQL, projets
   personnalisés, données conservées). Suivre la procédure du `README.md` du projet généré, sur une branche
   dédiée, après une sauvegarde de la base ; voir les interventions manuelles ci-dessous.
-- Aucun changement du code Django ou React, des migrations ni des dépendances du projet généré.
+- Aucun changement du code Django ou React, des migrations ni des dépendances du projet généré (seul
+  son `README.md` précise la version de Node.js requise).
 
 ### Améliorations
 
-- `55c1a7d` — Fins de ligne LF imposées dans les projets générés (`.gitattributes`), y compris avec
+- `ae19607` — Fins de ligne LF imposées dans les projets générés (`.gitattributes`), y compris avec
   `core.autocrlf=true` sous Windows : plus de modifications artificielles lors de `copier update`.
-- `de3abe4` — Tests de `copier update` entre deux versions : personnalisations React, Django et
+- `c2ac762` — Tests de `copier update` entre deux versions : personnalisations React, Django et
   configuration conservées, fichiers ignorés (`.env`, base, dépendances) intacts, refus d'un dépôt
   non propre, `--pretend` sans écriture.
-- `2ba9bd1` — Tests des migrations Django concurrentes : détection par `makemigrations --check` et
+- `05f7e17` — Tests des migrations Django concurrentes : détection par `makemigrations --check` et
   `migrate --plan`, aucune fusion automatique ; mise en évidence du danger de `--conflict rej`.
-- `73c6dc6` — `scripts/check_update.py` : diagnostic **en lecture seule** après une mise à jour
+- `e44718d` — `scripts/check_update.py` : diagnostic **en lecture seule** après une mise à jour
   (conflits, marqueurs, `.rej`, migrations existantes modifiées, paramètres structurants, conflits de
   migrations Django sans connexion à la base). Codes de sortie : 0 aucun problème, 1 avertissements,
   2 erreurs, 3 diagnostic impossible ; `DIAGNOSTIC INCOMPLET` si Django n'a pas pu être interrogé.
-- `ff6ebd9` — Protection des paramètres structurants (`project_name`, `package_name`, `database`) :
+- `3bb6f2e` — Protection des paramètres structurants (`project_name`, `package_name`, `database`) :
   tout changement pendant `copier update` ou `copier recopy` est refusé **avant écriture** (verrou
   `structure_lock` ; anciennes réponses pour les projets générés sans verrou). Version minimale de
   Copier relevée à 9.19.1.
-- `2fb6cb2` — `scripts/init_env.py` signale les variables d'environnement ajoutées par le modèle et
+- `91a2379` — `scripts/init_env.py` signale les variables d'environnement ajoutées par le modèle et
   `init_env.py --add-missing` les ajoute à `backend/.env` sans modifier les valeurs existantes ;
   `check_update.py` signale les variables manquantes.
-- `107da46` — Documentation (lot E2.6) : génération depuis un tag, procédure de mise à jour, récupération
+- `c0254a0` — Documentation (lot E2.6) : génération depuis un tag, procédure de mise à jour, récupération
   après incident, sauvegarde SQLite et PostgreSQL ; tests documentaires (`tests/test_documentation.py`).
-- `09771a9` — Tests de mise à jour des **vraies** versions `v0.4.0` et `v0.5.0` vers la version courante
+- `7728171` — Tests de mise à jour des **vraies** versions `v0.4.0` et `v0.5.0` vers la version courante
   (`tests/test_version_upgrade.py` : SQLite et PostgreSQL, projet non personnalisé, personnalisé, avec
   application métier ; copie de travail CRLF et PostgreSQL réel dans la suite complète) ; documentation de
   la génération par chemin absolu et des effets des fins de ligne sous Windows.
+- Commit de publication — Distribution publique : licence MIT (`LICENSE`), génération depuis l'URL Git du
+  dépôt publié et prérequis détaillés dans le `README.md`.
 
 ### Corrections
 
-- `73c6dc6` — Le diagnostic n'utilise plus `git diff`, qui pouvait réécrire `.git/index` juste après
+- `e44718d` — Le diagnostic n'utilise plus `git diff`, qui pouvait réécrire `.git/index` juste après
   une mise à jour : commandes Git de plomberie en lecture seule.
-- `09771a9` — Documentation : la génération utilisait `copier copy . …` ; Copier enregistre alors
+- `7728171` — Documentation : la génération utilisait `copier copy . …` ; Copier enregistre alors
   `_src_path: .`, et `copier update` lancé depuis le projet échoue. Génération documentée avec un chemin
   absolu (`copier copy "$PWD" …`).
+- `4685d39` — Tests de mise à jour des versions publiées : chaque préparation utilise un dossier neuf ; deux
+  tests de la suite complète réutilisaient le dossier d'un autre test, et Copier attendait alors une
+  confirmation interactive (échec sans console). Aucun effet sur les projets générés.
+- Commit de publication — `README.md` du projet généré : Node.js 20.19+ ou 22.12+ (exigence de Vite 8), au
+  lieu de « Node.js 20+ ».
 
 ### Changements nécessitant une intervention manuelle
 
@@ -104,19 +115,22 @@ désigne le commit validé qui contient cette section ; son empreinte ne peut pa
   répéter à chaque mise à jour des projets concernés.
 - PostgreSQL : la conservation des données lors de la mise à jour depuis `v0.4.0` / `v0.5.0` n'est vérifiée
   sur une base réelle que dans la suite complète, avec Docker.
-- Distribution : le générateur n'a pas de dépôt Git distant. Les projets enregistrent le chemin **local
-  absolu** du générateur (`_src_path`) : déplacer ou renommer son dossier, ou mettre à jour depuis un
-  autre poste, fait échouer `copier update`.
+- Projets générés depuis un **dossier local** du générateur (dont tous les projets `v0.4.0` / `v0.5.0`) :
+  ils enregistrent son chemin **local absolu** (`_src_path`) ; déplacer ou renommer ce dossier, ou mettre
+  à jour depuis un autre poste, fait échouer `copier update`. Les projets générés depuis l'URL Git du dépôt
+  publié ne sont pas concernés.
+- Le parcours depuis l'URL Git publique n'est pas couvert par les tests du générateur (dépôts Git locaux) :
+  il est à vérifier manuellement après la publication du dépôt.
 
 ---
 
 ## [0.5.0] — 2026-11-21
 
-Tag `v0.5.0` (commit `66d1f32`) : « Lot E1 valide : initialisation securisee des environnements ».
+Tag `v0.5.0` (commit `a42997e`) : « Lot E1 valide : initialisation securisee des environnements ».
 
 ### Améliorations
 
-- `66d1f32` — `scripts/init_env.py` : crée `backend/.env` à partir de `backend/.env.example` avec une
+- `a42997e` — `scripts/init_env.py` : crée `backend/.env` à partir de `backend/.env.example` avec une
   `SECRET_KEY` (et, pour PostgreSQL, un `POSTGRES_PASSWORD`) générée, jamais affichée ; n'écrase jamais
   un `.env` existant ; écriture atomique ; droits `0600` sous Linux et macOS.
 
@@ -133,14 +147,14 @@ Tag `v0.5.0` (commit `66d1f32`) : « Lot E1 valide : initialisation securisee de
 
 ## [0.4.0] — 2026-11-21
 
-Tag `v0.4.0` (commit `ab31aa9`) : « Lot D validé : SQLite et PostgreSQL ». Première version publiée du
+Tag `v0.4.0` (commit `e8b8fb8`) : « Lot D validé : SQLite et PostgreSQL ». Première version publiée du
 générateur Copier (lots A à D).
 
 ### Améliorations
 
-- `592f07e`, `1503d3b` — Préparation du boilerplate et générateur Copier minimal.
-- `c1971c7` — Génération configurable : nom technique, nom affiché, package Django, ports.
-- `ab31aa9` — Choix de la base : SQLite (défaut) ou PostgreSQL (`compose.yaml`, `DATABASE_URL`
+- `7cbe014`, `083c396` — Préparation du boilerplate et générateur Copier minimal.
+- `692467c` — Génération configurable : nom technique, nom affiché, package Django, ports.
+- `e8b8fb8` — Choix de la base : SQLite (défaut) ou PostgreSQL (`compose.yaml`, `DATABASE_URL`
   obligatoire et validée, psycopg 3).
 
 ### Limitations connues
@@ -148,5 +162,5 @@ générateur Copier (lots A à D).
 - Mise à jour par `copier update` non outillée (ni diagnostic, ni protection des paramètres
   structurants, ni fins de ligne imposées).
 
-Historique antérieur au générateur (boilerplate) : `15c8294`, `3622128`, `703cf68`, `fcac3b7`,
-`cca3e36`, `7e13b66`.
+Historique antérieur au générateur (boilerplate) : `87c7b64`, `a967edb`, `8a0a294`, `688fb97`,
+`9235472`, `b7316ff`.
