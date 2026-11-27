@@ -34,7 +34,7 @@ export default function DashboardPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Tableau de bord</h1>
-        <p className="mt-1 text-sm text-gray-500">Bienvenue, {profile.username}.</p>
+        <p className="mt-1 text-sm text-gray-500 wrap-anywhere">Bienvenue, {profile.username}.</p>
       </div>
 
       <Card>
@@ -47,16 +47,18 @@ export default function DashboardPage() {
 
         <CardBody>
           <div className="flex items-center gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary-100">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary-100">
               <User size={22} className="text-primary-600" />
             </div>
-            <div>
+            {/* min-w-0 : autorise le bloc à rétrécir dans le flex ; wrap-anywhere : une adresse longue sans espace
+                passe à la ligne au lieu de sortir de la carte (elle reste entièrement lisible). */}
+            <div className="min-w-0 wrap-anywhere">
               <p className="font-semibold text-gray-900">{profile.username}</p>
               <p className="text-sm text-gray-500">{profile.email}</p>
             </div>
           </div>
 
-          <dl className="mt-6 grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
+          <dl className="mt-6 grid grid-cols-1 gap-4 text-sm wrap-anywhere sm:grid-cols-3">
             <div className="rounded-md bg-gray-50 px-4 py-3">
               <dt className="text-xs font-medium uppercase tracking-wide text-gray-500">Prénom</dt>
               <dd className="mt-1 font-medium text-gray-900">{profile.first_name || '—'}</dd>

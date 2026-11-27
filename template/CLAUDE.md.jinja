@@ -163,6 +163,9 @@ Règles pour l'assistant :
 - Demander une validation explicite avant toute opération potentiellement destructive (`git stash drop`,
   `git branch -D`, `git revert`, restauration de base, `docker compose … down -v`, suppression de fichier).
   Ne jamais utiliser `git reset --hard` ni `git clean -x` comme récupération.
+- Ne jamais modifier la politique d'exécution PowerShell ni la configuration Git globale : sans activation
+  de l'environnement virtuel, appeler `.venv\Scripts\python.exe` ; une identité Git manquante se configure
+  dans le projet (`git config user.name` / `git config user.email`, sans `--global`), par l'utilisateur.
 
 ### Serveurs de développement (depuis la racine du projet)
 
@@ -171,6 +174,9 @@ Règles pour l'assistant :
 python scripts/dev.py             # Django (port {{ django_port }}) + Vite (port {{ react_port }})
 python scripts/dev.py backend     # Django seul ; python scripts/dev.py frontend : Vite seul
 ```
+
+Activation facultative (souvent refusée par la politique PowerShell par défaut) : sans elle, remplacer
+`python` par `.venv\Scripts\python.exe` depuis la racine, ou par `..\.venv\Scripts\python.exe` depuis `backend`.
 
 Ports : `DJANGO_PORT` et `CORS_ALLOWED_ORIGINS` dans `backend/.env`, `FRONTEND_PORT` et
 `API_PROXY_TARGET` dans `frontend/.env` — à garder cohérents.
@@ -205,7 +211,7 @@ python manage.py makemigrations --check --dry-run  # Vérifier qu'aucune migrati
 
 ```powershell
 npm run dev      # Serveur de développement (port {{ react_port }})
-npm test         # Tests du client API et de la session (node:test, sans dépendance)
+npm test         # Tests du client API, de la session et du menu (node:test, sans dépendance)
 npm run build    # Build de production
 npm run lint     # Vérification du code (oxlint)
 npm run preview  # Prévisualiser le build de production

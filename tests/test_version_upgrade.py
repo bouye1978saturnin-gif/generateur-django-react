@@ -1,7 +1,9 @@
-"""Première mise à jour des projets générés avec les VRAIES versions v0.4.0 et v0.5.0 (lot E2.7).
+"""Mise à jour des projets générés avec les VRAIES versions publiées (v0.4.0, v0.5.0 : lot E2.7 ; v0.6.0 : E3.5 ter).
 
-Le dépôt de modèle est un clone temporaire du dépôt réel (vrais tags v0.4.0 et v0.5.0) auquel l'état
-courant est ajouté sous le tag fictif v0.99.0, dans le clone uniquement (voir test_structure_lock).
+Le dépôt de modèle est un clone temporaire du dépôt réel (vrais tags, empreintes vérifiées : RELEASES) auquel
+l'état courant — y compris une version candidate non commitée — est ajouté sous le tag fictif v0.99.0, dans le
+clone uniquement (voir test_structure_lock). Ce sont des simulations locales : elles ne remplacent pas la
+vérification, après publication, de la mise à jour depuis l'URL GitHub.
 core.autocrlf est imposé par variables d'environnement : la configuration Git n'est jamais modifiée.
 
 Situations (audit E2.7) :
@@ -14,8 +16,12 @@ fichier par fichier, par empreinte normalisée (`git hash-object`, sans écritur
 (différence entre deux générations neuves), et les fichiers ignorés (.env, base, dépendances) octet
 pour octet. Aucune réponse de .copier-answers.yml n'est jamais modifiée à la main.
 
-Suite rapide : 12 scénarios (v0.4.0, v0.5.0 × SQLite, PostgreSQL × A, B, C) et la source relative
-(`_src_path: .`, contournement documenté). Suite complète (GENERATOR_FULL=1) : variantes « autre
+Depuis v0.6.0 (projets déjà verrouillés) : idempotence (seconde mise à jour sans effet) et situation D :
+lien ajouté dans Navbar.jsx, zone réécrite par la version courante ⇒ conflit détecté (marqueurs, index,
+check_update.py code 2), résolu en reportant le lien dans navigation.js, puis idempotence.
+
+Suite rapide : 20 scénarios (v0.4.0, v0.5.0, v0.6.0 × SQLite, PostgreSQL × A, B, C, et D depuis v0.6.0) et la
+source relative (`_src_path: .`, contournement documenté). Suite complète (GENERATOR_FULL=1) : variantes « autre
 poste » (copie de travail CRLF, core.autocrlf=true), PostgreSQL réel isolé (Docker), npm.
 
     python -m unittest discover -s tests -p "test_version_upgrade.py" -v
@@ -41,11 +47,21 @@ from test_generation import (
     free_local_port, git_env, run_git,
 )
 from test_documentation import command_lines
-from test_structure_lock import CURRENT, NEXT as LATEST, build_release_template
+from test_structure_lock import CURRENT, NEXT as LATEST, OLD_RELEASES, build_release_template
 
 FULL = os.getenv("GENERATOR_FULL") == "1"
 POWERSHELL = shutil.which("powershell") if os.name == "nt" else None
-SOURCES = ("v0.4.0", "v0.5.0")
+# Versions publiées : (objet du tag annoté, commit visé), vérifiés dans le clone avant tout scénario.
+# Ajouter ici chaque nouvelle version une fois publiée (jamais avant son tag).
+RELEASES = {
+    "v0.4.0": ("80d6508bb7eddde2ec0c70fa5fc0e7fa7f9116e4", "e8b8fb88f0ae3d7d957a962ad7b2923bf35c075b"),
+    "v0.5.0": ("0cfd317aec40170ab643a133d7463409fd1db883", "a42997ef23b8ee2d043d1350ba213e93878cdfb3"),
+    "v0.6.0": ("8ad4b32a05f2b909317e3dad9f052a15a6a08322", "0ce5ed438f11074bcff13368655a9b0a7d0e256f"),
+}
+SOURCES = tuple(RELEASES)
+JWT_FR = "Aucun compte actif n'a été trouvé avec les identifiants fournis"
+NAVBAR = "frontend/src/components/ui/Navbar.jsx"
+NAVIGATION = "frontend/src/components/ui/navigation.js"
 PROJECT, PACKAGE = "mon-projet", "mon_projet"
 CONFLICT = re.compile(rb"^(<{7}|>{7})( |$)", re.MULTILINE)
 ENV_WARNING = "[AVERTISSEMENT] Variables de backend/.env.example absentes de backend/.env"
@@ -123,7 +139,12 @@ class UpgradeChecks:
 
     def setUp(self):
         if type(self).template_repo is None:
-            type(self).template_repo = build_release_template(self, self.root / "modele")
+            repo = build_release_template(self, self.root / "modele")
+            for tag, (tag_object, commit) in RELEASES.items():
+                self.assertEqual(self.git(repo, "cat-file", "-t", tag).strip(), "tag", f"{tag} : tag annoté attendu")
+                self.assertEqual(self.git(repo, "rev-parse", tag).strip(), tag_object, f"{tag} : objet du tag publié")
+                self.assertEqual(self.git(repo, "rev-parse", f"{tag}^{{commit}}").strip(), commit, f"{tag} : commit")
+            type(self).template_repo = repo
 
     # ── Outils ───────────────────────────────────────────────────────────────
 
@@ -279,6 +300,7 @@ class UpgradeChecks:
                     self.assertEqual(read(relative).replace("\r\n", "\n"), content)
             self.assertIn('"catalogue"', read(f"backend/{PACKAGE}/settings.py"))
             self.assertIn("# EVOLUTION-METIER", read("backend/core/views.py"))
+        self.assert_current_features(project)
 
         # 4. Fichiers ignorés intacts (variables d'environnement, base, dépendances)
         for relative, digest in ignored.items():
@@ -289,9 +311,12 @@ class UpgradeChecks:
         after = yaml.safe_load(read(ANSWERS_FILE))
         self.assertEqual(after["_commit"], CURRENT)
         self.assertEqual(after["structure_lock"], f"{PROJECT}|{PACKAGE}|{self.DATABASE}")
-        self.assertNotIn("structure_lock", answers)
+        if source in OLD_RELEASES:  # projet généré sans verrou : créé par la mise à jour
+            self.assertNotIn("structure_lock", answers)
+        else:  # v0.6.0 et suivantes : verrou déjà présent, inchangé
+            self.assertEqual(answers["structure_lock"], after["structure_lock"])
         self.assertEqual({k: v for k, v in after.items() if k not in ("_commit", "structure_lock")},
-                         {k: v for k, v in answers.items() if k != "_commit"})
+                         {k: v for k, v in answers.items() if k not in ("_commit", "structure_lock")})
 
         # 6. Diagnostic, puis variables d'environnement
         denv = self.django_env()
@@ -332,9 +357,34 @@ class UpgradeChecks:
             db.close()
         return real, eol_only
 
+    def assert_current_features(self, project):
+        """Nouveautés de la version courante présentes : traduction JWT (P5), navigation responsive (P6)."""
+        read = lambda relative: (project / relative).read_bytes().decode("utf-8")  # noqa: E731
+        self.assertIn('    "rest_framework_simplejwt",', read(f"backend/{PACKAGE}/settings.py"))
+        self.assertIn("export function navigationLinks", read(NAVIGATION))
+        self.assertIn("navigationLinks(isAuthenticated)", read(NAVBAR))
+        probe = ("from django.utils import translation; translation.activate('fr'); "
+                 "print('JWT', translation.gettext('No active account found with the given credentials'))")
+        code, output = self.execute([BACKEND_PYTHON, "manage.py", "shell", "-c", probe], project / "backend",
+                                    self.django_env(PYTHONIOENCODING="utf-8"))
+        self.assertEqual(code, 0, output[-2000:])
+        self.assertIn(f"JWT {JWT_FR}", output, "message d'erreur JWT traduit")
+
+    def assert_idempotent(self, project):
+        """Après commit, une seconde mise à jour vers la même version ne change rien."""
+        self.git(project, "add", "-A")
+        self.git(project, "commit", "-q", "-m", "chore: mise à jour du modèle")
+        head = self.git(project, "rev-parse", "HEAD")
+        code, output = self.execute(COPIER_CLI + ["update", "--skip-answered", "--defaults", "--vcs-ref", CURRENT], project)
+        self.assertEqual(code, 0, output[-2000:])
+        self.assertEqual(self.git(project, "status", "--porcelain"), "", "seconde mise à jour sans effet")
+        self.assertEqual(self.git(project, "rev-parse", "HEAD"), head)
+
     def scenario(self, source, situation):
         project, ignored, answers = self.prepare(source, situation)
         self.update_and_verify(source, situation, project, ignored, answers)
+        if source not in OLD_RELEASES:
+            self.assert_idempotent(project)
 
     # ── Suite rapide : 2 versions × 3 situations ─────────────────────────────
 
@@ -355,6 +405,88 @@ class UpgradeChecks:
 
     def test_v0_5_0_c_business(self):
         self.scenario("v0.5.0", "C")
+
+    def test_v0_6_0_a_unmodified(self):
+        self.scenario("v0.6.0", "A")
+
+    def test_v0_6_0_b_customized(self):
+        self.scenario("v0.6.0", "B")
+
+    def test_v0_6_0_c_business(self):
+        self.scenario("v0.6.0", "C")
+
+    def test_v0_6_0_d_navbar_conflict_resolved(self):
+        """Lien ajouté dans Navbar.jsx v0.6.0 (zone réécrite) : conflit détecté, résolu, données et .env intacts."""
+        source = "v0.6.0"
+        project, ignored, answers = self.prepare(source, "C")
+        navbar = project / NAVBAR
+        text = navbar.read_bytes().decode("utf-8")
+        newline = "\r\n" if "\r\n" in text else "\n"
+        anchor = f"                Tableau de bord{newline}              </Link>{newline}"
+        self.assertEqual(text.count(anchor), 1, "repère du lien « Tableau de bord » (Navbar v0.6.0)")
+        link = (f'              <Link to="/catalogue" className="text-sm text-gray-600 hover:text-gray-900">{newline}'
+                f"                Catalogue{newline}              </Link>{newline}")
+        navbar.write_bytes(text.replace(anchor, anchor + link).encode("utf-8"))
+        self.git(project, "commit", "-q", "-am", "feat: lien vers le catalogue")
+
+        code, output = self.execute(COPIER_CLI + ["update", "--skip-answered", "--defaults", "--vcs-ref", CURRENT], project)
+        self.assertEqual(code, 0, "Copier ne signale pas le conflit par son code de retour")
+
+        # Détection : marqueurs, index Git et diagnostic, uniquement sur Navbar.jsx
+        self.assertEqual(self.git(project, "diff", "--name-only", "--diff-filter=U").split(), [NAVBAR])
+        markers = [p.relative_to(project).as_posix() for p in project.rglob("*") if p.is_file()
+                   and not {".git", "node_modules"} & set(p.relative_to(project).parts) and CONFLICT.search(p.read_bytes())]
+        self.assertEqual(markers, [NAVBAR])
+        denv = self.django_env()
+        code, output = self.execute([BACKEND_PYTHON, "scripts/check_update.py"], project, denv)
+        self.assertEqual(code, 2, f"conflit signalé par le diagnostic\n{output[-3000:]}")
+        for relative, digest in ignored.items():
+            with self.subTest(fichier_ignore=relative):
+                self.assertEqual(sha(project / relative), digest)
+
+        # Résolution adaptée à CE cas : la v0.6.1 déplace les liens dans navigation.js. On garde le Navbar.jsx du
+        # modèle et on y reporte le lien de l'utilisateur (garder les deux côtés dupliquerait la navigation).
+        self.expected_changes(source)  # génère la version courante neuve de référence
+        reference = self.root / f"neuf-{CURRENT}-{source}"
+        navbar.write_bytes((reference / NAVBAR).read_bytes())
+        navigation = project / NAVIGATION
+        nav_text = navigation.read_bytes().decode("utf-8")
+        before = "return [{ to: '/dashboard', label: 'Tableau de bord' }]"
+        self.assertEqual(nav_text.count(before), 1)
+        navigation.write_bytes(nav_text.replace(
+            before, "return [{ to: '/dashboard', label: 'Tableau de bord' }, { to: '/catalogue', label: 'Catalogue' }]")
+            .encode("utf-8"))
+        self.git(project, "add", NAVBAR, NAVIGATION)
+
+        self.assertEqual(self.git(project, "diff", "--name-only", "--diff-filter=U"), "")
+        self.assertFalse(CONFLICT.search(navbar.read_bytes()))
+        self.assertIn("'/catalogue'", navigation.read_bytes().decode("utf-8"), "personnalisation reportée")
+        self.assert_current_features(project)
+        read = lambda relative: (project / relative).read_bytes().decode("utf-8")  # noqa: E731
+        self.assertIn('"catalogue"', read(f"backend/{PACKAGE}/settings.py"))
+        for relative, content in APP_FILES.items():
+            with self.subTest(fichier_metier=relative):
+                self.assertEqual(read(relative).replace("\r\n", "\n"), content)
+        after = yaml.safe_load(read(ANSWERS_FILE))
+        self.assertEqual(after["_commit"], CURRENT)
+        self.assertEqual({k: v for k, v in after.items() if k != "_commit"},
+                         {k: v for k, v in answers.items() if k != "_commit"}, "paramètres structurants inchangés")
+        code, output = self.execute([sys.executable, "scripts/init_env.py", "--add-missing"], project, env_without_overrides())
+        self.assertEqual(code, 0, output)
+        code, output = self.execute([BACKEND_PYTHON, "scripts/check_update.py"], project, denv)
+        self.assertEqual(code, 0, output[-3000:])
+        for command in (["check"], ["makemigrations", "--check", "--dry-run"]):
+            code, output = self.execute([BACKEND_PYTHON, "manage.py", *command], project / "backend", denv)
+            self.assertEqual(code, 0, f"{command} : {output[-2000:]}")
+        if not self.is_postgresql:
+            code, output = self.execute([BACKEND_PYTHON, "manage.py", "migrate", "--plan"], project / "backend", denv)
+            self.assertIn("No planned migration operations", output)
+            with sqlite3.connect(project / "backend" / "db.sqlite3") as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM accounts_user WHERE username = 'temoin'").fetchone()[0], 1)
+                self.assertEqual(db.execute("SELECT nom FROM catalogue_produit").fetchall(), [("produit-temoin",)])
+            db.close()
+        self.assert_idempotent(project)
+        self.assertIn("'/catalogue'", navigation.read_bytes().decode("utf-8"), "personnalisation conservée")
 
     # ── Suite complète : autre poste (copie de travail CRLF, core.autocrlf=true) ──
 

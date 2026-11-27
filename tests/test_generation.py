@@ -229,7 +229,11 @@ def init_env_sandbox(project, destination, full_backend=False):
 
 
 def run_init_env(root, env=None, python=None):
-    return subprocess.run([python or sys.executable, INIT_ENV], cwd=root, env=env or env_without_overrides(),
+    # Sortie redirigée : sans PYTHONIOENCODING, Python écrit dans l'encodage local (cp1252 sous Windows), alors que le
+    # test décode en UTF-8. On l'impose (sauf `env` explicite : test de console limitée) au lieu de dépendre du parent.
+    if env is None:
+        env = env_without_overrides(PYTHONIOENCODING="utf-8")
+    return subprocess.run([python or sys.executable, INIT_ENV], cwd=root, env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
 
@@ -636,7 +640,8 @@ class GenerationChecks(GeneratedProjectMixin):
 
     def test_11_existing_features_are_preserved(self):
         settings = self.read(f"backend/{self.pkg}/settings.py")
-        for marker in ('"rest_framework"', '"rest_framework_simplejwt.token_blacklist"', '"corsheaders"',
+        for marker in ('"rest_framework"', '"rest_framework_simplejwt"', '"rest_framework_simplejwt.token_blacklist"',
+                       '"corsheaders"',
                        'AUTH_USER_MODEL = "accounts.User"', '"ROTATE_REFRESH_TOKENS": True',
                        '"BLACKLIST_AFTER_ROTATION": True', 'SECRET_KEY = os.environ["SECRET_KEY"]',
                        '"auth_login": "10/minute"', '"NUM_PROXIES": int(os.getenv("DRF_NUM_PROXIES", "0"))'):
@@ -1035,6 +1040,7 @@ class GenerationChecks(GeneratedProjectMixin):
         else:
             self.assertNotIn("POSTGRES_PASSWORD", readme)
         result = subprocess.run([sys.executable, INIT_ENV, "--help"], cwd=self.project,
+                                env=env_without_overrides(PYTHONIOENCODING="utf-8"),
                                 capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("jamais", result.stdout)

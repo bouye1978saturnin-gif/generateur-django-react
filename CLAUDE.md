@@ -12,9 +12,10 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 | `template/` | Code du projet généré |
 | `tests/test_generation.py` | Génération : fichiers, rendu Jinja, ports, sécurité, `init_env.py` (E1), fins de ligne (E2.1) |
 | `tests/test_update.py`, `tests/test_update_migrations.py` | `copier update` : personnalisations (E2.2), migrations concurrentes (E2.3) |
+| `tests/test_update_code_merge.py` | Fusion de code personnalisé (`settings.py`, `urls.py`, `Navbar.jsx`), conflit résolu à la main, idempotence, SQLite et PostgreSQL (E3.5) |
 | `tests/test_check_update.py`, `tests/test_structure_lock.py` | Diagnostic (E2.4-A), verrou structurel (E2.4-B) |
 | `tests/test_env_sync.py`, `tests/test_documentation.py` | Variables d'environnement (E2.5), documentation (E2.6) |
-| `tests/test_version_upgrade.py` | Mise à jour des vraies versions publiées vers la version courante (E2.7) |
+| `tests/test_version_upgrade.py` | Mise à jour des vraies versions publiées (`RELEASES` : empreintes des tags) vers la version courante (E2.7, E3.5 ter) |
 | `requirements-dev.txt` | Outillage du générateur (copier) — ne pas mélanger avec `template/backend/requirements.txt` |
 | `CHANGELOG.md` | Versions publiées (tags) et changements non publiés ; notes d'intervention manuelle |
 | `LICENSE` | Licence MIT du générateur (pas des projets générés) |
@@ -99,7 +100,7 @@ copier copy --vcs-ref HEAD "$PWD" ..\essai                    # essayer l'état 
 
 - [ ] Tests rapides et complets verts, PostgreSQL réel compris (Docker, `GENERATOR_BACKEND_PYTHON`), dont
       `tests/test_version_upgrade.py` : mise à jour depuis **chaque** version publiée vers la nouvelle
-      (ajouter la nouvelle version à `SOURCES` une fois publiée)
+      (une fois la version publiée, l'ajouter à `RELEASES` avec l'objet du tag et le commit visé, vérifiés par `git rev-parse`)
 - [ ] `CHANGELOG.md` : section de version, interventions manuelles, limites connues
 - [ ] Documentation (README racine, `template/README.md.jinja`) à jour ; tests `test_documentation.py` verts
 - [ ] `LICENSE` présent ; prérequis (Python, Node.js exigé par Vite, Copier, Docker) cohérents entre le README

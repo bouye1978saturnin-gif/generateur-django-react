@@ -18,6 +18,82 @@ Aucun changement non publié pour l'instant.
 
 ---
 
+## [0.6.1] — 2026-11-27
+
+Tag `v0.6.1` (commit de publication) : « Version 0.6.1 : corrections issues de la validation publique ». Le tag
+annoté désigne le commit validé qui contient cette section ; son empreinte ne peut pas figurer dans ce commit.
+
+### Notes de version
+
+- **Version corrective** de `v0.6.0`, issue de sa validation publique (génération depuis l'URL Git, mises à
+  jour depuis `v0.5.0`).
+- Projet généré : messages d'erreur de connexion (Simple JWT) en français, barre de navigation responsive avec
+  menu mobile accessible, carte « Mon profil » lisible sur petit écran, documentation Windows complétée.
+  Aucune migration, aucune dépendance et aucune variable d'environnement nouvelles.
+- **Projets `v0.6.0`** : mise à jour vérifiée (SQLite et PostgreSQL, avec et sans personnalisations) ; un
+  `settings.py`, un `Navbar.jsx` ou un `DashboardPage.jsx` personnalisé peut entrer en conflit (voir les
+  interventions manuelles ci-dessous). Copier **9.19.1** minimum, comme pour `v0.6.0`.
+
+### Améliorations
+
+- Barre de navigation responsive : navigation horizontale à partir de 640 px, menu repliable en dessous
+  (bouton accessible `aria-expanded` / `aria-controls`, fermeture après navigation, après déconnexion et par
+  la touche Échap, focus rendu au bouton). Liens définis une seule fois dans
+  `frontend/src/components/ui/navigation.js`, testé par `node --test` (aucune nouvelle dépendance).
+- Documentation Windows du projet généré et du générateur : activation de l'environnement virtuel
+  facultative (appel direct de `.venv\Scripts\python.exe` quand la politique PowerShell refuse `activate`,
+  sans modifier cette politique) ; identité Git configurée dans le projet seulement (`git config user.name`,
+  `git config user.email`, adresse noreply GitHub) ; chemins courts et reprise après l'erreur pip des
+  chemins longs ; ordre de tri différent entre SQLite et PostgreSQL ; conversion des chemins `/tmp` par
+  Git Bash dans les commandes Docker.
+- Tableau de bord : une adresse e-mail (ou un nom) longue sans espace passe à la ligne au lieu de sortir de
+  la carte « Mon profil » sur petit écran (320 px) ; l'adresse reste entièrement lisible (classes Tailwind
+  `min-w-0`, `shrink-0`, `wrap-anywhere`). Garde-fou statique `DashboardPage.layout.test.js` (`node --test`).
+- Tests du générateur (`tests/test_update_code_merge.py`, simulation locale avec versions synthétiques) :
+  fusion de `settings.py`, `urls.py` et `Navbar.jsx` personnalisés, conflit dans `INSTALLED_APPS` détecté
+  (marqueurs, index Git, `git diff --check`, `check_update.py` code 2), résolution manuelle adaptée à ce cas
+  (garder les deux applications), données métier, paramètres structurants et `backend/.env` conservés,
+  idempotence. Projets SQLite et PostgreSQL (base réelle dans la suite complète, avec Docker).
+- Tests de mise à jour depuis la version publiée 0.6.0 (`tests/test_version_upgrade.py`, simulation locale :
+  tag réel aux empreintes vérifiées vers l'état courant) : situations A, B, C (SQLite et PostgreSQL), traduction
+  JWT et nouvelle navigation présentes, idempotence ; situation D, lien ajouté dans `Navbar.jsx` : conflit
+  détecté puis résolu en reportant le lien dans `navigation.js`.
+
+### Corrections
+
+- Messages d'erreur de Simple JWT affichés en anglais (« No active account found with the given
+  credentials ») malgré `LANGUAGE_CODE = "fr-fr"` : `rest_framework_simplejwt` n'était pas déclaré dans
+  `INSTALLED_APPS` (seule `rest_framework_simplejwt.token_blacklist` l'était), si bien que Django ne chargeait
+  pas ses traductions. L'application est ajoutée (aucune table, aucune migration) ; test backend du 401 et
+  du message français.
+- Avertissement de Copier 9.19.1 « Make sure Git >= 2.24 is installed to improve updates. » documenté : il
+  provient du refus, par les versions récentes de Git (vérifié avec 2.56.1), de `--inter-hunk-context=-1` ;
+  Copier recommence alors avec `0`. Comportement de Copier, non corrigé par le générateur.
+- Tests du générateur : correction de la dépendance des tests `init_env` à l'encodage de la console Windows.
+  Ils échouaient lancés depuis une console sans `PYTHONIOENCODING` (sortie du script en cp1252, lue en UTF-8) ;
+  les tests imposent désormais `PYTHONIOENCODING=utf-8` à ce sous-processus. Aucun changement du code généré.
+
+### Changements nécessitant une intervention manuelle
+
+- Mise à jour d'un projet existant : `settings.py` (ajout d'une ligne dans `INSTALLED_APPS`), `Navbar.jsx`
+  (réécrit) et `DashboardPage.jsx` (classes de mise en page) peuvent entrer en conflit avec des
+  personnalisations de ces fichiers. Résolutions vérifiées par les tests, à adapter à chaque cas (pas de
+  règle universelle) : dans `INSTALLED_APPS`, garder les deux côtés (l'application du projet et
+  `rest_framework_simplejwt`) ; dans `Navbar.jsx`, reprendre la nouvelle version et déplacer les liens ajoutés
+  dans `navigationLinks` (fichier `navigation.js`). Puis lancer `python scripts/check_update.py`.
+- Aucune migration, aucune variable d'environnement et aucune dépendance nouvelles.
+
+### Limitations connues
+
+- Les interactions du menu (clics, touche Échap) sont testées sur la logique (`navigation.js`) et dans un
+  navigateur réel pendant la validation, pas par un test automatisé de rendu React (aucune bibliothèque de
+  rendu ajoutée).
+- Mises à jour depuis la version 0.6.0 testées localement seulement (clone du dépôt, tag réel, état courant
+  sous un tag fictif) ; la mise à jour depuis l'URL GitHub publiée reste à valider après publication.
+- PostgreSQL : fusion et conflit sur base réelle exécutés seulement dans la suite complète (Docker).
+
+---
+
 ## [0.6.0] — 2026-11-26
 
 Tag `v0.6.0` (commit de publication) : « Version 0.6.0 : mises à jour Copier sécurisées ». Le tag annoté

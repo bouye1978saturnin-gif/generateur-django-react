@@ -17,6 +17,8 @@ Projet `{{ project_name }}` : application React + Django (package Django `{{ pac
 - Node.js 20.19+ ou 22.12+ (exigence de Vite 8 : Node.js 20.0 à 20.18 et 21.x ne conviennent pas)
 - npm 10+
 - Git
+- Windows : un dossier de projet au chemin **court** (par exemple `C:\dev\{{ project_name }}`) ; voir
+  « Windows : chemins trop longs » à l'étape 2
 {%- if database == 'postgresql' %}
 - Docker Desktop (ou Docker Engine) avec **Docker Compose v2** (`docker compose version`) pour la base
   PostgreSQL locale — ou un serveur PostgreSQL 14+ existant (voir « Base de données PostgreSQL »)
@@ -39,6 +41,19 @@ git add -A
 git commit -m "chore: génération initiale"
 ```
 
+Sur un poste où Git n'a pas encore d'identité, `git commit` s'arrête avec « Please tell me who you are ».
+Configurer alors l'identité **de ce projet seulement** (sans `--global`), puis relancer le commit :
+
+```powershell
+git config user.name "Prénom Nom"
+git config user.email "identifiant@users.noreply.github.com"
+```
+
+Ces valeurs sont des exemples à remplacer. L'adresse `…@users.noreply.github.com` que GitHub attribue à
+chaque compte (paramètres GitHub, rubrique « Emails ») évite de publier une adresse personnelle : l'auteur
+de chaque commit devient public avec le dépôt. Ne pas modifier la configuration Git globale pour ce seul
+projet.
+
 Passer ensuite à l'étape 2.
 
 ### 1. Cloner le projet (projet déjà versionné)
@@ -53,6 +68,34 @@ cd {{ project_name }}
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
+```
+
+L'activation est **facultative**. Sous Windows PowerShell, `.venv\Scripts\activate` peut être refusé
+(« l'exécution de scripts est désactivée sur ce système ») : c'est la politique d'exécution de Windows, à ne
+pas modifier pour ce projet. Sans activation, appeler directement l'interpréteur de l'environnement virtuel :
+dans tout ce README, remplacer `python` par `.venv\Scripts\python.exe` (depuis la racine du projet) ou
+`..\.venv\Scripts\python.exe` (depuis `backend`), et `pip` par `.venv\Scripts\python.exe -m pip`. Par exemple :
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.venv\Scripts\python.exe scripts/init_env.py
+.venv\Scripts\python.exe scripts/dev.py
+```
+
+Sous l'invite de commandes (`cmd.exe`), `.venv\Scripts\activate.bat` fonctionne sans réglage.
+
+**Windows : chemins trop longs.** Sans activation des chemins longs de Windows (réglage du poste, qui relève
+de son administrateur), un chemin complet ne peut pas dépasser 260 caractères. Certains fichiers installés
+dans `.venv\Lib\site-packages` ont un chemin relatif de plus de 100 caractères : placer le projet dans un
+dossier au chemin court (par exemple `C:\dev\{{ project_name }}`, moins de 150 caractères environ). Sinon,
+`pip install` échoue avec `Could not install packages due to an OSError` et un message sur
+`Windows Long Path support`. Dans ce cas, déplacer le projet vers un chemin court (Git, `backend/.env` et la
+base suivent le dossier), supprimer le dossier `.venv` incomplet (il ne contient que des paquets
+réinstallables), puis le recréer :
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 ```
 
 ### 3. Backend Django
@@ -220,6 +263,12 @@ Pour utiliser PostgreSQL en production, définir `DATABASE_URL=postgresql://...`
 (Docker Compose, validation de `DATABASE_URL`), générer le projet avec l'option `database=postgresql`.
 {%- endif %}
 
+**Ordre de tri.** SQLite et PostgreSQL ne classent pas toujours les textes de la même façon : un même
+`order_by("nom")` peut placer différemment les mots accentués (`Écran`, `Câble`) ou les majuscules. SQLite
+compare par défaut les octets du texte ; PostgreSQL suit la collation de la base, fixée à sa création. Ne pas
+modifier la collation par défaut pour masquer cette différence : éviter de dépendre de l'ordre exact de ces
+caractères (dans les tests notamment) et tester avec le même moteur de base qu'en production.
+
 ---
 
 ## Vérifications et tests
@@ -232,7 +281,7 @@ python manage.py check                              # configuration Django
 python manage.py makemigrations --check --dry-run   # aucune migration en attente
 python manage.py test                               # tests backend (auth, autorisations, débit, réglages)
 cd ..\frontend
-npm test                                            # tests frontend (client API, JWT, déconnexion)
+npm test                                            # tests frontend (client API, JWT, déconnexion, menu)
 npm run lint                                        # linter
 npm run build                                       # build de production
 cd ..
@@ -266,7 +315,8 @@ des fichiers : conflits, migrations, variables sensibles, sauvegarde et commit r
 ### Prérequis
 
 - Copier **9.19.1** ou plus récent (`copier --version`) et l'environnement virtuel du projet activé
-  (`.venv\Scripts\activate`) : `check_update.py` interroge Django.
+  (`.venv\Scripts\activate`), ou à défaut son interpréteur (`.venv\Scripts\python.exe scripts/check_update.py`,
+  voir l'étape 2 de l'installation) : `check_update.py` interroge Django.
 - Le générateur doit être accessible au chemin ou à l'URL enregistrés dans `.copier-answers.yml`
   (`_src_path`). Si `_src_path` est **relatif** (par exemple `.`, quand le projet a été généré avec
   `copier copy . …`), Copier l'interprète depuis le dossier où la mise à jour est lancée : depuis le projet,
@@ -322,6 +372,14 @@ copier update --skip-answered --defaults --vcs-ref vX.Y.Z
 
 `--skip-answered --defaults` réutilise les réponses enregistrées sans les redemander.
 
+Avertissement connu : avec Copier 9.19.1 et un Git récent (vérifié avec Git 2.56.1), Copier affiche
+`Make sure Git >= 2.24 is installed to improve updates.` alors que Git est bien plus récent. Copier demande à
+Git un calcul de différences avec l'option `--inter-hunk-context=-1`, valeur négative que ces versions de Git
+refusent ; Copier recommence alors automatiquement avec `--inter-hunk-context=0` (blocs de différences moins
+regroupés). Si `git --version` indique 2.24 ou
+plus, **ce message précis** n'empêche pas la mise à jour. Tout autre message de Copier se lit et se traite, et
+le résultat se vérifie dans tous les cas aux étapes 6 et 7.
+
 **6. Examiner les modifications et les conflits.** Le code de sortie 0 de Copier **ne prouve pas**
 l'absence de conflit :
 
@@ -333,7 +391,10 @@ git diff --check
 ```
 
 Un conflit apparaît sous forme de marqueurs `<<<<<<<`, `=======`, `>>>>>>>` dans les fichiers concernés :
-garder le contenu utile des deux côtés et supprimer les marqueurs.
+garder le contenu utile de chaque côté, puis supprimer les marqueurs. Deux ajouts indépendants (par exemple
+deux applications dans `INSTALLED_APPS`) se résolvent souvent en gardant les deux ; un fichier réécrit par le
+modèle se résout plutôt en reprenant sa nouvelle version et en y reportant votre personnalisation. Il n'existe
+pas de règle unique : relire le résultat, puis lancer le diagnostic (étape 7).
 
 **7. Lancer le diagnostic** (lecture seule : il ne modifie aucun fichier, ni `.env`, ni la base, ni l'index Git) :
 
@@ -521,6 +582,13 @@ docker compose --env-file backend/.env exec -T db sh -c 'psql -U $POSTGRES_USER 
 docker compose --env-file backend/.env exec -T db sh -c 'dropdb -U $POSTGRES_USER verification_sauvegarde'
 docker compose --env-file backend/.env exec -T db rm /tmp/verification.dump
 ```
+
+Ces commandes sont écrites pour Windows PowerShell. Sous **Git Bash**, les arguments commençant par `/`
+(comme `/tmp/sauvegarde.dump`) sont convertis automatiquement en chemins Windows avant d'atteindre Docker :
+`rm /tmp/…` échoue alors dans le conteneur et laisse le fichier temporaire en place. Utiliser PowerShell, ou,
+sous Git Bash uniquement, préfixer la commande concernée par `MSYS_NO_PATHCONV=1` (pour cette commande
+seulement, sans le rendre permanent). Vérifier ensuite qu'aucun fichier temporaire ne reste :
+`docker compose --env-file backend/.env exec -T db ls /tmp`.
 
 Restaurer la sauvegarde **à la place** de la base du projet remplace toutes ses données : c'est une
 décision manuelle, à prendre application arrêtée, après avoir sauvegardé l'état actuel avec les mêmes

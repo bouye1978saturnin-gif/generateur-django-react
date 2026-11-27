@@ -57,6 +57,9 @@ INSTALLED_APPS = [
     "whitenoise.runserver_nostatic",
     "django.contrib.staticfiles",
     "rest_framework",
+    # Application déclarée pour charger ses traductions (messages d'erreur JWT en français) ;
+    # elle ne crée aucune table. token_blacklist (ci-dessous) gère la liste noire des refresh tokens.
+    "rest_framework_simplejwt",
     "rest_framework_simplejwt.token_blacklist",
     "corsheaders",
     "accounts",

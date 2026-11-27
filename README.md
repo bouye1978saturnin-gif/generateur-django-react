@@ -3,9 +3,9 @@
 Générateur [Copier](https://copier.readthedocs.io/) qui crée un projet Django + React indépendant :
 React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLite ou PostgreSQL.
 
-> **Versions.** Dernière version publiée (tag Git) : **`v0.6.0`** (mises à jour Copier sécurisées :
-> diagnostic `scripts/check_update.py`, paramètres structurants protégés, `init_env.py --add-missing`,
-> fins de ligne LF). Les commits ajoutés ensuite sur la branche principale sont des
+> **Versions.** Dernière version publiée (tag Git) : **`v0.6.1`** (version corrective de `v0.6.0` :
+> messages d'erreur de connexion en français, barre de navigation responsive, carte « Mon profil » lisible
+> sur petit écran, documentation Windows complétée). Les commits ajoutés ensuite sur la branche principale sont des
 > changements **non publiés** : ils ne sont disponibles pour les projets qu'à partir de la version taguée
 > suivante.
 > Voir [CHANGELOG.md](CHANGELOG.md).
@@ -69,6 +69,10 @@ Seuls les fichiers suffixés `.jinja` dans `template/` sont rendus par Jinja ; t
 - Node.js **20.19+** ou **22.12+** et npm 10+ pour le frontend du projet généré (exigence de Vite 8 ;
   Node.js 20.0 à 20.18 et 21.x ne conviennent pas)
 - Docker avec Compose v2 pour la base PostgreSQL locale des projets `postgresql` (facultatif)
+- Windows : des dossiers au chemin **court** (par exemple `C:\dev\…`) pour le générateur et les projets.
+  Sans activation des chemins longs de Windows (réglage du poste), `pip install` échoue au-delà de
+  260 caractères (`Could not install packages due to an OSError`, « Windows Long Path support ») ; le
+  `README.md` du projet généré décrit la reprise (déplacer le projet, recréer `.venv`)
 
 Installer Copier dans un environnement virtuel dédié (depuis le dossier du générateur, la version
 utilisée par les tests est épinglée dans `requirements-dev.txt`) :
@@ -79,6 +83,18 @@ python -m venv .venv
 pip install -r requirements-dev.txt
 copier --version
 ```
+
+L'activation est **facultative** : sous Windows PowerShell, `.venv\Scripts\activate` peut être refusé par la
+politique d'exécution (« l'exécution de scripts est désactivée sur ce système »), à ne pas modifier pour ce
+projet. Sans activation, appeler directement les programmes de l'environnement virtuel :
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\copier.exe --version
+```
+
+Les commandes `copier …` de ce README s'écrivent alors `.venv\Scripts\copier.exe …` (ou
+`.venv-copier\Scripts\copier.exe …` pour l'environnement de la section suivante).
 
 ---
 
@@ -99,7 +115,7 @@ python -m venv .venv-copier
 .venv-copier\Scripts\activate
 python -m pip install copier==9.19.1
 git ls-remote --tags https://github.com/bouye1978saturnin-gif/generateur-django-react.git
-copier copy --vcs-ref v0.6.0 https://github.com/bouye1978saturnin-gif/generateur-django-react.git gestion-stock
+copier copy --vcs-ref v0.6.1 https://github.com/bouye1978saturnin-gif/generateur-django-react.git gestion-stock
 ```
 
 - `git ls-remote --tags` liste les versions publiées ; `--vcs-ref` choisit la version (sans cette option :
@@ -117,7 +133,7 @@ Les sections suivantes concernent le **dossier local** du générateur (maintene
 ### Version taguée ou commit non tagué
 
 Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (aujourd'hui
-`v0.6.0`), et non depuis l'état courant du dépôt. C'est le comportement attendu pour un projet réel :
+`v0.6.1`), et non depuis l'état courant du dépôt. C'est le comportement attendu pour un projet réel :
 
 - un projet généré depuis un **tag** pourra être mis à jour vers une version plus récente ;
 - un projet généré depuis un **commit non tagué** (`--vcs-ref HEAD`) ne peut pas être mis à jour vers
@@ -131,7 +147,7 @@ Les commandes se lancent **depuis le dossier du générateur**. Toujours désign
 copier copy "$PWD" ..\gestion-stock
 
 # Version précise
-copier copy --vcs-ref v0.6.0 "$PWD" ..\gestion-stock
+copier copy --vcs-ref v0.6.1 "$PWD" ..\gestion-stock
 
 # Non interactif, SQLite
 copier copy --defaults -d project_name=gestion-stock -d "app_display_name=Gestion de stock" `
@@ -212,7 +228,8 @@ Les tests génèrent les projets dans des dossiers temporaires indépendants, ho
 ```powershell
 # Tests rapides (~1 h) : génération (4 projets), mise à jour Copier (E2.2), migrations concurrentes
 # (E2.3), diagnostic check_update (E2.4), verrou structurel (E2.4), variables d'environnement (E2.5),
-# documentation (E2.6), mise à jour des vraies versions v0.4.0 / v0.5.0 (E2.7)
+# documentation (E2.6), mise à jour des vraies versions publiées depuis v0.4.0 (E2.7), fusion de code
+# personnalisé et résolution de conflit, SQLite et PostgreSQL (E3.5)
 python -m unittest discover -s tests -v
 
 # Tests complets : + npm ci, migrations, tests Django/React, lint, build, PostgreSQL réel (Docker),
@@ -223,7 +240,7 @@ $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item 
 python -m unittest discover -s tests -p "test_structure_lock.py" -v
 
 # Version candidate préparée mais pas encore taguée (voir « Publier une version » dans CLAUDE.md)
-$env:GENERATOR_RELEASE = "v0.6.0"; python -m unittest discover -s tests -p "test_documentation.py" -v; Remove-Item Env:GENERATOR_RELEASE
+$env:GENERATOR_RELEASE = "v0.6.1"; python -m unittest discover -s tests -p "test_documentation.py" -v; Remove-Item Env:GENERATOR_RELEASE
 ```
 
 Projets PostgreSQL :
@@ -248,6 +265,13 @@ Projets PostgreSQL :
 
 - `copier update` peut produire des conflits (marqueurs, migrations concurrentes) qui exigent une
   intervention manuelle ; Copier renvoie 0 malgré eux.
+- Copier 9.19.1 affiche `Make sure Git >= 2.24 is installed to improve updates.` avec un Git récent
+  (vérifié avec Git 2.56.1) : il passe `--inter-hunk-context=-1` à `git diff-tree`, que ces versions refusent,
+  puis recommence automatiquement avec `0`. Ce message précis n'empêche pas la mise à jour si
+  `git --version` indique 2.24 ou plus ; le résultat se vérifie toujours (`git status`, `check_update.py`).
+- Sous **Git Bash**, les arguments commençant par `/` (`/tmp/…`) sont convertis en chemins Windows avant
+  d'atteindre Docker : les commandes `docker compose … exec` documentées sont écrites pour PowerShell. Sous
+  Git Bash, préfixer la commande concernée par `MSYS_NO_PATHCONV=1`.
 - La protection des paramètres structurants empêche les changements **accidentels** ; un contournement
   délibéré (modification de `.copier-answers.yml`, `-d structure_lock=…`) n'est détecté qu'après coup
   par `check_update.py`.

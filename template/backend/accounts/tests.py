@@ -100,6 +100,17 @@ class LoginTests(AuthAPITestCase):
         })
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
+    def test_login_error_message_is_translated(self):
+        """Message de Simple JWT traduit (application déclarée dans INSTALLED_APPS), identique que l'email
+        soit inconnu ou le mot de passe faux : aucune information sur l'existence du compte."""
+        expected = "Aucun compte actif n'a été trouvé avec les identifiants fournis"
+        for credentials in ({'email': VALID_USER['email'], 'password': 'wrongpassword'},
+                            {'email': 'nobody@example.com', 'password': 'securepass123'}):
+            with self.subTest(email=credentials['email']):
+                response = self.client.post(LOGIN_URL, credentials)
+                self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+                self.assertEqual(str(response.data['detail']), expected)
+
 
 class TokenRefreshTests(AuthAPITestCase):
 

@@ -46,7 +46,8 @@ src/
 │   ├── Button.jsx          Boutons : primary | secondary | destructive | ghost
 │   ├── Card.jsx            Conteneur : Card, CardHeader, CardBody, CardFooter
 │   ├── Input.jsx           Champ de formulaire avec label, erreur et helper
-│   ├── Navbar.jsx          Navigation principale
+│   ├── Navbar.jsx          Navigation principale (horizontale ; menu repliable sous 640 px)
+│   ├── navigation.js       Liens et état du menu mobile (testés par navigation.test.js)
 │   └── Spinner.jsx         Indicateur de chargement
 │
 ├── features/auth/
@@ -62,7 +63,7 @@ src/
 │   ├── HomePage.jsx        Page d'accueil publique
 │   ├── LoginPage.jsx       Formulaire de connexion
 │   ├── RegisterPage.jsx    Formulaire d'inscription
-│   ├── DashboardPage.jsx   Tableau de bord (route protégée)
+│   ├── DashboardPage.jsx   Tableau de bord (route protégée ; mise en page vérifiée par DashboardPage.layout.test.js)
 │   └── NotFoundPage.jsx    Page 404
 │
 └── routes/
