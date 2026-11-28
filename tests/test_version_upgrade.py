@@ -709,7 +709,8 @@ class RelativeSourcePathTests(unittest.TestCase):
         generator = build_release_template(self, self.root / "generateur-relatif")
         project = self.root / "projet-relatif"
         result = subprocess.run(COPIER_CLI + ["copy", "--defaults", "--quiet", "--vcs-ref", "v0.5.0", generator.name,
-                                              project.name], cwd=self.root, env=env, capture_output=True, text=True)
+                                              project.name], cwd=self.root, env=env, capture_output=True, text=True,
+                                encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "gen"]):
             run_git(self, args, project, env)
@@ -723,7 +724,7 @@ class RelativeSourcePathTests(unittest.TestCase):
         self.assertEqual(RelativeSourcePathTests.snapshot(self, project), before)
         # Depuis le dossier où `copier copy` avait été lancé, avec le chemin absolu du projet
         result = subprocess.run(COPIER_CLI + ["update", "--skip-answered", "--defaults", str(project.resolve())],
-                                cwd=self.root, env=env, capture_output=True, text=True)
+                                cwd=self.root, env=env, capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertEqual(yaml.safe_load((project / ANSWERS_FILE).read_text(encoding="utf-8"))["_commit"], LATEST)
 

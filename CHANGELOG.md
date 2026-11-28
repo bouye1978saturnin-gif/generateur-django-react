@@ -72,6 +72,12 @@ annoté désigne le commit validé qui contient cette section ; son empreinte ne
 - Tests du générateur : correction de la dépendance des tests `init_env` à l'encodage de la console Windows.
   Ils échouaient lancés depuis une console sans `PYTHONIOENCODING` (sortie du script en cp1252, lue en UTF-8) ;
   les tests imposent désormais `PYTHONIOENCODING=utf-8` à ce sous-processus. Aucun changement du code généré.
+- Tests du générateur (robustesse de la suite, aucune nouvelle fonctionnalité) : la même dépendance existait pour
+  les autres sous-processus Python lancés par les tests (Copier, `check_update.py`, `init_env.py`, `manage.py`) ;
+  elle faisait échouer 43 tests du diagnostic, de la synchronisation `.env` et du verrou structurel hors d'une
+  console déjà en UTF-8. Les environnements communs des tests imposent désormais `PYTHONIOENCODING=utf-8`
+  (une valeur explicite, comme celle du test de console ASCII, reste prioritaire) et les sorties de ces
+  sous-processus sont décodées en UTF-8. Aucun changement du code généré.
 
 ### Changements nécessitant une intervention manuelle
 

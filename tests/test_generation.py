@@ -183,10 +183,17 @@ def generate(destination, data=None):
                  quiet=True, unsafe=False, vcs_ref="HEAD")
 
 
+# Sortie redirigée : sans PYTHONIOENCODING, un enfant Python écrit dans l'encodage local (cp1252 sous Windows), alors que
+# les tests décodent en UTF-8. Les environnements des enfants l'imposent donc au lieu de dépendre du parent (P11, P12) ;
+# une valeur explicite reste prioritaire (test de console limitée).
+CHILD_PYTHON_IO = {"PYTHONIOENCODING": "utf-8"}
+
+
 def backend_env(database="sqlite", database_url=None):
     env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL", "DJANGO_SETTINGS_MODULE")}
     # Clé générée pour le test uniquement, jamais écrite sur disque
-    env.update({"SECRET_KEY": secrets.token_urlsafe(50), "DEBUG": "True", "PYTHONDONTWRITEBYTECODE": "1"})
+    env.update({"SECRET_KEY": secrets.token_urlsafe(50), "DEBUG": "True", "PYTHONDONTWRITEBYTECODE": "1",
+                **CHILD_PYTHON_IO})
     if database == "postgresql":
         env["DATABASE_URL"] = database_url or FICTIVE_DATABASE_URL
     return env
@@ -208,9 +215,9 @@ ENV_OVERRIDES = ("SECRET_KEY", "DATABASE_URL", "DJANGO_SETTINGS_MODULE", "POSTGR
 
 
 def env_without_overrides(**extra):
-    """Environnement sans variable de configuration : seul backend/.env fait foi (sauf `extra`)."""
+    """Environnement sans variable de configuration : seul backend/.env fait foi (sauf `extra`, prioritaire)."""
     env = {k: v for k, v in os.environ.items() if k not in ENV_OVERRIDES}
-    env.update({"PYTHONDONTWRITEBYTECODE": "1", **extra})
+    env.update({"PYTHONDONTWRITEBYTECODE": "1", **CHILD_PYTHON_IO, **extra})
     return env
 
 
@@ -284,7 +291,7 @@ def git_env(autocrlf):
     """
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG_")}
     env.update(GIT_IDENTITY, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.autocrlf",
-               GIT_CONFIG_VALUE_0=autocrlf, PYTHONDONTWRITEBYTECODE="1")
+               GIT_CONFIG_VALUE_0=autocrlf, PYTHONDONTWRITEBYTECODE="1", **CHILD_PYTHON_IO)  # Copier : enfant Python
     return env
 
 
@@ -565,14 +572,14 @@ class GenerationChecks(GeneratedProjectMixin):
         )
         env = {**backend_env(self.EXPECTED["database"]), "DJANGO_SETTINGS_MODULE": f"{self.pkg}.settings"}
         result = subprocess.run([BACKEND_PYTHON, "-c", probe], cwd=backend, env=env,
-                                capture_output=True, text=True, timeout=120)
+                                capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         engine = "django.db.backends.postgresql" if self.is_postgresql else "django.db.backends.sqlite3"
         self.assertEqual(result.stdout.split(),
                          [f"{self.pkg}.settings", f"{self.pkg}.urls", f"{self.pkg}.wsgi.application", engine])
         check = subprocess.run([BACKEND_PYTHON, "manage.py", "check"], cwd=backend,
                                env=backend_env(self.EXPECTED["database"]),
-                               capture_output=True, text=True, timeout=120)
+                               capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(check.returncode, 0, check.stderr)
 
     # ── Personnalisation React ───────────────────────────────────────────────
@@ -615,7 +622,8 @@ class GenerationChecks(GeneratedProjectMixin):
 
     def test_09b_dev_script_help_runs(self):
         result = subprocess.run([sys.executable, "scripts/dev.py", "--help"], cwd=self.project,
-                                capture_output=True, text=True, timeout=60)
+                                env=env_without_overrides(), capture_output=True, text=True, encoding="utf-8",
+                                timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("backend", result.stdout)
 
@@ -985,7 +993,8 @@ class GenerationChecks(GeneratedProjectMixin):
                  "print('PROBE', h(s.SECRET_KEY), d['ENGINE'], h(d.get('PASSWORD', '')), "
                  "str(d.get('PORT', '')) or '-', sep='|')")
         result = subprocess.run([BACKEND_PYTHON, "manage.py", "shell", "-c", probe], cwd=root / "backend",
-                                env=env_without_overrides(), capture_output=True, text=True, timeout=120)
+                                env=env_without_overrides(), capture_output=True, text=True, encoding="utf-8",
+                                timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         line = next(l for l in result.stdout.splitlines() if l.startswith("PROBE|"))
         key_hash, engine, password_hash, port = line.split("|")[1:]
@@ -997,7 +1006,8 @@ class GenerationChecks(GeneratedProjectMixin):
         else:
             self.assertEqual(engine, "django.db.backends.sqlite3")
         check = subprocess.run([BACKEND_PYTHON, "manage.py", "check"], cwd=root / "backend",
-                               env=env_without_overrides(), capture_output=True, text=True, timeout=120)
+                               env=env_without_overrides(), capture_output=True, text=True, encoding="utf-8",
+                               timeout=120)
         self.assertEqual(check.returncode, 0, check.stderr)
         for name in self.expected_secrets:
             assert_not_leaked(self, values[name], result.stdout, result.stderr, check.stdout, check.stderr)

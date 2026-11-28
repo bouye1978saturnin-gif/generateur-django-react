@@ -415,8 +415,8 @@ class CheckUpdateUnitTests(unittest.TestCase):
         self.assertIn("MigrationLoader(None", source, "Django interrogé sans connexion à la base")
 
     def test_help_documents_exit_codes(self):
-        result = subprocess.run([sys.executable, str(TEMPLATE_DIR / SCRIPT), "--help"], capture_output=True,
-                                text=True, encoding="utf-8", timeout=60)
+        result = subprocess.run([sys.executable, str(TEMPLATE_DIR / SCRIPT), "--help"], env=env_without_overrides(),
+                                capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         for expected in ("0 aucun problème", "1 avertissements", "2 erreurs", "3 diagnostic impossible"):
             self.assertIn(expected, result.stdout.replace("\n", " ").replace("  ", " "))

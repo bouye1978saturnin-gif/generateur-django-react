@@ -125,7 +125,8 @@ def long_options(line):
 
 
 def help_text(command, cwd=None, env=None):
-    result = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+    result = subprocess.run(command, cwd=cwd, env=env or env_without_overrides(), capture_output=True, text=True,
+                            encoding="utf-8",
                             errors="replace", timeout=300)
     return result.stdout + result.stderr
 
@@ -523,7 +524,7 @@ class PostgresqlDocumentationTests(DocumentationChecks, unittest.TestCase):
                      ["shell", "-c", "from accounts.models import User; "
                                      "User.objects.create(email='verif@example.invalid', username='verif')"]):
             result = subprocess.run(manage + args, cwd=project / "backend", env=env, capture_output=True, text=True,
-                                    timeout=300)
+                                    encoding="utf-8", timeout=300)
             self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         project_db = sql("$POSTGRES_DB", "SELECT count(*) FROM accounts_user")
         migrations = sql("$POSTGRES_DB", "SELECT count(*) FROM django_migrations")
