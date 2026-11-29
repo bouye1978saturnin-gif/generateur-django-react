@@ -8,6 +8,9 @@ React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLit
 > sur petit écran, documentation Windows complétée). Les commits ajoutés ensuite sur la branche principale sont des
 > changements **non publiés** : ils ne sont disponibles pour les projets qu'à partir de la version taguée
 > suivante.
+> Une version n'est utilisable qu'une fois son tag publié sur le dépôt Git : vérifier qu'il figure dans
+> `git ls-remote --tags` (voir ci-dessous) ; sinon, utiliser la dernière version listée (`v0.6.0` avant la
+> publication de `v0.6.1`).
 > Voir [CHANGELOG.md](CHANGELOG.md).
 
 Distribué sous licence **MIT** (voir [LICENSE](LICENSE)). Les projets générés appartiennent à leurs
@@ -119,7 +122,8 @@ copier copy --vcs-ref v0.6.1 https://github.com/bouye1978saturnin-gif/generateur
 ```
 
 - `git ls-remote --tags` liste les versions publiées ; `--vcs-ref` choisit la version (sans cette option :
-  dernière version taguée). Copier accepte aussi la forme courte
+  dernière version taguée). Le tag passé à `--vcs-ref` doit figurer dans cette liste : si `v0.6.1` n'y est
+  pas encore, remplacer `v0.6.1` par la dernière version listée. Copier accepte aussi la forme courte
   `gh:bouye1978saturnin-gif/generateur-django-react`.
 - Mise à jour ultérieure, **depuis le projet** : `copier update --skip-answered --defaults` (procédure
   complète dans le `README.md` du projet généré, section « Mettre à jour un projet généré »).
@@ -132,8 +136,9 @@ Les sections suivantes concernent le **dossier local** du générateur (maintene
 
 ### Version taguée ou commit non tagué
 
-Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (aujourd'hui
-`v0.6.1`), et non depuis l'état courant du dépôt. C'est le comportement attendu pour un projet réel :
+Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (`v0.6.1` une
+fois ce tag créé, `v0.6.0` auparavant ; `git tag -l` liste les tags du dossier local), et non depuis l'état
+courant du dépôt. C'est le comportement attendu pour un projet réel :
 
 - un projet généré depuis un **tag** pourra être mis à jour vers une version plus récente ;
 - un projet généré depuis un **commit non tagué** (`--vcs-ref HEAD`) ne peut pas être mis à jour vers
@@ -146,7 +151,7 @@ Les commandes se lancent **depuis le dossier du générateur**. Toujours désign
 # Interactif : Copier pose les questions (dont la base de données) ; dernière version taguée
 copier copy "$PWD" ..\gestion-stock
 
-# Version précise
+# Version précise : un tag existant (git tag -l)
 copier copy --vcs-ref v0.6.1 "$PWD" ..\gestion-stock
 
 # Non interactif, SQLite
@@ -233,7 +238,9 @@ Les tests génèrent les projets dans des dossiers temporaires indépendants, ho
 python -m unittest discover -s tests -v
 
 # Tests complets : + npm ci, migrations, tests Django/React, lint, build, PostgreSQL réel (Docker),
-# mises à jour depuis une copie de travail CRLF (core.autocrlf=true)
+# mises à jour depuis un clone sous core.autocrlf=true : copie de travail CRLF jusqu'à v0.5.0 (sans
+# .gitattributes), LF depuis v0.6.0 (.gitattributes du modèle) ; personnalisations préservées, seuls les
+# vrais changements commités, index (et copie de travail depuis v0.6.0) finalement en LF
 $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item Env:GENERATOR_FULL
 
 # Un seul fichier de tests

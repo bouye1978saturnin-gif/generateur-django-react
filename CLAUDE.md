@@ -84,6 +84,19 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
   sont générées ; le reste de l'exemple est recopié. Une variable renommée ou dont la valeur d'exemple
   change n'est jamais propagée aux `.env` existants : le documenter dans `CHANGELOG.md`.
 - Ne jamais documenter `--conflict rej` ni `-d` sur un paramètre structurant comme une procédure.
+- **Versions sources des tests de mise à jour** (`tests/test_version_upgrade.py`) : `RELEASES` (tags publiés,
+  ajoutés seulement après leur publication) est la seule liste ; `SOURCES` en dérive (`tuple(RELEASES)`) et ne
+  se modifie jamais à part. Tout ajout ou changement dans `RELEASES` impose :
+  1. d'examiner ses conséquences sur chaque scénario (verrou structurel : `OLD_RELEASES` dans
+     `tests/test_structure_lock.py`, situation D, sources de `test_frontend_after_update`) ;
+  2. de déclarer dans `CLONE_EOL` les fins de ligne attendues du clone de cette version sous
+     `core.autocrlf=true` (`"crlf"` ou `"lf"`, aucune valeur par défaut) ;
+  3. de les déduire des règles `.gitattributes` de cette version (`git show <tag>:template/.gitattributes`),
+     jamais d'une hypothèse silencieuse ;
+  4. de valider la matrice complète, SQLite et PostgreSQL, suite rapide **et** suite complète
+     (`GENERATOR_FULL=1`, Docker, `GENERATOR_BACKEND_PYTHON`) : la variante « autre poste », npm et
+     PostgreSQL réel ne tournent qu'en suite complète ; aucun tag sans ces deux suites vertes ;
+  5. de conserver les journaux et les véritables codes de sortie de ces suites (jamais un résultat déduit).
 
 ## Commandes
 

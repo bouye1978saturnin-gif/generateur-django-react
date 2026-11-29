@@ -78,6 +78,16 @@ annoté désigne le commit validé qui contient cette section ; son empreinte ne
   console déjà en UTF-8. Les environnements communs des tests imposent désormais `PYTHONIOENCODING=utf-8`
   (une valeur explicite, comme celle du test de console ASCII, reste prioritaire) et les sorties de ces
   sous-processus sont décodées en UTF-8. Aucun changement du code généré.
+- Tests du générateur (suite complète, `tests/test_version_upgrade.py`) : la variante « autre poste » des
+  mises à jour (clone sous `core.autocrlf=true`) supposait une copie de travail en CRLF pour toute version
+  source, ce qui faisait échouer les quatre scénarios depuis `v0.6.0` (SQLite et PostgreSQL, situations A et C).
+  Les fins de ligne attendues sont désormais déclarées explicitement pour chaque version source (`CLONE_EOL`,
+  sans valeur par défaut : une version non déclarée fait échouer le test) : `v0.4.0` et `v0.5.0`, sans
+  `.gitattributes`, restent vérifiées en CRLF avec leurs modifications apparentes documentées ; `v0.6.0` est
+  vérifiée en LF, imposé par le `.gitattributes` du modèle (`* text=auto eol=lf`), sans aucune modification
+  apparente due aux fins de ligne, avec une copie de travail finale en LF. Tous les scénarios de mise à jour
+  SQLite et PostgreSQL sont conservés (index et commit limités aux vrais changements). Aucun changement du
+  code généré.
 
 ### Changements nécessitant une intervention manuelle
 
