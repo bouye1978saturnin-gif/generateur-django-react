@@ -22,7 +22,8 @@ check_update.py code 2), résolu en reportant le lien dans navigation.js, puis i
 
 Suite rapide : 20 scénarios (v0.4.0, v0.5.0, v0.6.0 × SQLite, PostgreSQL × A, B, C, et D depuis v0.6.0) et la
 source relative (`_src_path: .`, contournement documenté). Suite complète (GENERATOR_FULL=1) : variantes « autre
-poste » (copie de travail CRLF, core.autocrlf=true), PostgreSQL réel isolé (Docker), npm.
+poste » (clone sous core.autocrlf=true : copie de travail CRLF sans .gitattributes, LF imposé par celui du
+modèle depuis v0.6.0 ; attentes déclarées dans CLONE_EOL), PostgreSQL réel isolé (Docker), npm.
 
     python -m unittest discover -s tests -p "test_version_upgrade.py" -v
 """
@@ -59,6 +60,12 @@ RELEASES = {
     "v0.6.0": ("8ad4b32a05f2b909317e3dad9f052a15a6a08322", "0ce5ed438f11074bcff13368655a9b0a7d0e256f"),
 }
 SOURCES = tuple(RELEASES)
+# Fins de ligne attendues de la copie de travail d'un clone sous core.autocrlf=true (variante « autre poste »),
+# à déclarer explicitement pour chaque version de RELEASES (aucune valeur par défaut) :
+#   "crlf" : projet généré sans .gitattributes (v0.4.0, v0.5.0), Git convertit la copie de travail en CRLF ;
+#   "lf"   : .gitattributes du modèle (`* text=auto eol=lf`, depuis v0.6.0), LF imposé malgré core.autocrlf.
+CLONE_EOL = {"v0.4.0": "crlf", "v0.5.0": "crlf", "v0.6.0": "lf"}
+CLONE_EOL_FILES = ("README.md", "frontend/src/App.jsx")
 JWT_FR = "Aucun compte actif n'a été trouvé avec les identifiants fournis"
 NAVBAR = "frontend/src/components/ui/Navbar.jsx"
 NAVIGATION = "frontend/src/components/ui/navigation.js"
@@ -207,6 +214,25 @@ class UpgradeChecks:
         eol_only = {p for p in present if p in head and normalized[p] == head[p] and raw[p] != head[p]}
         return sorted(real), sorted(eol_only)
 
+    def assert_clone_line_endings(self, source, project):
+        """Copie de travail d'un clone sous core.autocrlf=true : fins de ligne attendues pour `source` (CLONE_EOL)."""
+        self.assertIn(source, CLONE_EOL, f"{source} : déclarer dans CLONE_EOL les fins de ligne attendues du clone")
+        self.assertEqual(self.git(project, "config", "--show-scope", "--get", "core.autocrlf").split(),
+                         ["command", "true"], "core.autocrlf=true imposé par le test et effectif dans le clone")
+        if CLONE_EOL[source] == "crlf":
+            self.assertFalse((project / ".gitattributes").exists(), f"{source} : projet généré sans .gitattributes")
+            self.assertTrue(any(b"\r\n" in (project / p).read_bytes() for p in CLONE_EOL_FILES),
+                            "la copie de travail du clone doit être en CRLF")
+        elif CLONE_EOL[source] == "lf":
+            self.assertTrue((project / ".gitattributes").is_file(), f"{source} : .gitattributes du modèle attendu")
+            attributes = self.git(project, "check-attr", "text", "eol", "--", *CLONE_EOL_FILES).splitlines()
+            for path in CLONE_EOL_FILES:
+                self.assertIn(f"{path}: text: auto", attributes, f"{path} : règle effective text=auto")
+                self.assertIn(f"{path}: eol: lf", attributes, f"{path} : règle effective eol=lf")
+                self.assertNotIn(b"\r", (project / path).read_bytes(), f"{path} : copie de travail du clone en LF")
+        else:
+            self.fail(f"{source} : valeur inconnue dans CLONE_EOL ({CLONE_EOL[source]!r})")
+
     # ── Scénario ─────────────────────────────────────────────────────────────
 
     def prepare(self, source, situation, clone=False):
@@ -243,12 +269,11 @@ class UpgradeChecks:
             self.git(origin, "commit", "-q", "-m", "feat: personnalisations")
 
         project = origin
-        if clone:  # autre poste : nouvelle copie de travail (core.autocrlf=true => CRLF)
+        if clone:  # autre poste : nouvelle copie de travail (core.autocrlf=true ; fins de ligne : CLONE_EOL)
             project = self.root / f"{origin.name}-poste"
             run_git(self, ["clone", "-q", str(origin), str(project)], self.root, self.git_env())
             shutil.copy2(origin / "backend" / ".env", project / "backend" / ".env")
-            self.assertTrue(any(b"\r\n" in (project / p).read_bytes() for p in ("README.md", "frontend/src/App.jsx")),
-                            "la copie de travail du clone doit être en CRLF")
+            self.assert_clone_line_endings(source, project)
         witness = project / NODE_MODULES_WITNESS
         witness.parent.mkdir(parents=True, exist_ok=True)
         witness.write_bytes(b"module.exports = 'dependance locale'\n")
@@ -488,11 +513,11 @@ class UpgradeChecks:
         self.assert_idempotent(project)
         self.assertIn("'/catalogue'", navigation.read_bytes().decode("utf-8"), "personnalisation conservée")
 
-    # ── Suite complète : autre poste (copie de travail CRLF, core.autocrlf=true) ──
+    # ── Suite complète : autre poste (clone, core.autocrlf=true ; fins de ligne attendues : CLONE_EOL) ──
 
     @unittest.skipUnless(FULL, "variantes « autre poste » (CRLF) : suite complète uniquement (GENERATOR_FULL=1)")
     def test_other_workstation_crlf_working_copy(self):
-        """Modifications apparentes dues aux fins de ligne, mais le commit n'enregistre que les vrais changements."""
+        """Clone en CRLF : modifications apparentes, commit limité aux vrais changements ; clone LF : aucune."""
         for source in SOURCES:
             for situation in ("A", "C"):
                 with self.subTest(version=source, situation=situation):
@@ -500,9 +525,13 @@ class UpgradeChecks:
                     real, eol_only = self.update_and_verify(source, situation, project, ignored, answers, clone=True)
                     status = self.git(project, "status", "--porcelain").splitlines()
                     phantom = [line[3:] for line in status if line[3:] not in real]
-                    self.assertTrue(phantom, "git status affiche des modifications apparentes (documenté)")
-                    if situation == "C":  # fichiers de l'utilisateur non réécrits par Copier : restent en CRLF
-                        self.assertTrue(eol_only, "fichiers de l'utilisateur en CRLF, contenu inchangé (documenté)")
+                    if CLONE_EOL[source] == "crlf":
+                        self.assertTrue(phantom, "git status affiche des modifications apparentes (documenté)")
+                        if situation == "C":  # fichiers de l'utilisateur non réécrits par Copier : restent en CRLF
+                            self.assertTrue(eol_only, "fichiers de l'utilisateur en CRLF, contenu inchangé (documenté)")
+                    else:  # .gitattributes (eol=lf) : aucune modification apparente due aux fins de ligne
+                        self.assertEqual(phantom, [], "aucune modification apparente due aux fins de ligne")
+                        self.assertEqual(eol_only, [], "aucun fichier modifié par les seules fins de ligne")
                     self.git(project, "add", "-A")
                     staged = sorted(self.git(project, "diff", "--cached", "--name-only").split())
                     self.assertEqual(staged, real, "l'index ne contient que les vrais changements")
@@ -514,6 +543,8 @@ class UpgradeChecks:
                     for line in self.git(project, "ls-files", "--eol").splitlines():
                         if not line.endswith(".png"):
                             self.assertRegex(line, r"^i/(lf|none) ", "index entièrement en LF")
+                            if CLONE_EOL[source] == "lf":
+                                self.assertRegex(line, r"^i/(lf|none) +w/(lf|none) ", "copie de travail finale en LF")
 
     @unittest.skipUnless(FULL, "npm : suite complète uniquement (GENERATOR_FULL=1)")
     def test_frontend_after_update(self):
