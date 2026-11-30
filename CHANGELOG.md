@@ -18,7 +18,7 @@ Aucun changement non publié pour l'instant.
 
 ---
 
-## [0.6.1] — 2026-11-27
+## [0.6.1] — 2026-11-30
 
 Tag `v0.6.1` (commit de publication) : « Version 0.6.1 : corrections issues de la validation publique ». Le tag
 annoté désigne le commit validé qui contient cette section ; son empreinte ne peut pas figurer dans ce commit.
