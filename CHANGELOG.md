@@ -18,6 +18,142 @@ Aucun changement non publié pour l'instant.
 
 ---
 
+## [0.6.2] — 2026-12-02
+
+Tag `v0.6.2` (commit de publication) : « Version 0.6.2 : corrections de sécurité ». Le tag annoté désigne le
+commit validé qui contient cette section ; son empreinte ne peut pas figurer dans ce commit.
+
+### Notes de version
+
+- **Version corrective de sécurité** de `v0.6.1` : dépendances corrigées (Django, React Router,
+  follow-redirects), déconnexion qui ne laisse aucun jeton dans le navigateur, session stockée en un seul
+  enregistrement et liée à chaque onglet (aucune requête envoyée ni rejouée sous un autre compte que celui
+  affiché), profil enregistré champ par champ, bouton désactivé pendant le chargement. Aucune migration et aucune
+  variable d'environnement nouvelles ; les utilisateurs se reconnectent une fois après la mise à jour.
+- **Projets `v0.6.1`** : mise à jour couverte par les tests du générateur (SQLite et PostgreSQL, situations A, B
+  et C). Après la mise à jour,
+  réinstaller les dépendances (voir les interventions manuelles). Copier **9.19.1** minimum.
+
+### Corrections (sécurité)
+
+- **Django 5.2.18 → 5.2.19** (LTS, version de sécurité du 3 novembre 2026). Elle corrige notamment
+  CVE-2026-108147 (consommation mémoire de `MultiPartParser` par un envoi de fichier encodé en base64 ;
+  l'analyseur multipart est actif dans DRF) ; les autres failles corrigées (GeoDjango, `cache_page`) ne
+  concernent pas le code généré.
+- **React Router 7.18.4 → 7.18.5** (`react-router-dom` et `react-router`) : GHSA-2rq8-3rm6-2w8f
+  (CVE-2026-139995) et GHSA-qhgm-jj2j-75wj (CVE-2026-139996). Non exploitables dans l'application générée
+  (routage déclaratif, sans rendu serveur ni turbo-stream), mais signalées « high » par `npm audit`.
+- **follow-redirects 1.16.1 → 1.16.3** (dépendance d'`axios`, plage inchangée) : GHSA-mrwp-f3q8-3g9p
+  (CVE-2026-116689). Non utilisé par `axios` dans le navigateur, mais signalé « high » par `npm audit`.
+  Verrou npm : seules ces trois entrées et la plage de `react-router-dom` changent ; `npm audit` : 0 vulnérabilité.
+- **Déconnexion incomplète** : les tokens n'étaient effacés du navigateur qu'**après** la réponse du serveur ;
+  un rechargement ou une fermeture de l'onglet pendant la déconnexion laissait une session valide (refresh
+  token jusqu'à 7 jours) dans `localStorage`, accessible à la personne suivante sur un poste partagé. Les
+  tokens sont désormais effacés avant l'appel réseau, puis le refresh token capturé est révoqué
+  (`authApi.revokeSession`, renouvelé puis révoqué si l'access token a expiré). L'access token, non révocable,
+  reste valide jusqu'à son expiration (15 min au plus).
+- **Session ressuscitée après une déconnexion** : une réponse de renouvellement arrivée après une déconnexion
+  ou une connexion faite dans un autre onglet réécrivait les tokens (session valide recréée, ou tokens d'un autre
+  compte écrasés) ; un renouvellement refusé effaçait aussi la nouvelle session. La réponse n'est désormais
+  écrite que si la session stockée est toujours celle renouvelée (même identifiant, même refresh token) ; sinon
+  elle est ignorée (requête rejetée par `CanceledError`, sans redirection) et le refresh token qu'elle contient
+  est révoqué. Connexion, renouvellement et déconnexion s'exécutent sous un verrou commun aux onglets (Web Locks)
+  quand le navigateur le fournit ; la déconnexion révoque sous ce verrou, si bien qu'un renouvellement en attente
+  dans un autre onglet n'obtient plus de nouveaux tokens d'une session en cours de révocation. Une session
+  terminée (déconnexion ou remplacement) qu'une écriture tardive d'un autre onglet rétablirait n'est jamais
+  adoptée : elle est retirée et révoquée (liste des sessions terminées, `auth_ended_sessions`).
+- **Requêtes envoyées sous un autre compte (plusieurs onglets)** : les tokens étant partagés par tous les
+  onglets, un onglet resté ouvert après une connexion à un autre compte dans un autre onglet affichait l'ancien
+  compte mais envoyait ses requêtes — enregistrements compris — avec les tokens du nouveau ; une requête lancée
+  sous l'ancien compte et refusée (access expiré) était rejouée sous le nouveau après renouvellement, y compris
+  après une reconnexion dans le même onglet. La session est désormais stockée dans **un seul enregistrement**
+  `localStorage` (`auth_session` : identifiant aléatoire créé à chaque connexion, access token, refresh token),
+  toujours lu et écrit d'un bloc, et chaque onglet retient l'identifiant de sa session
+  (`src/api/sessionIdentity.js`, nouveau). Une requête n'est envoyée, rejouée ni transmise à la page qu'avec les
+  tokens d'un enregistrement portant cet identifiant : jamais avec ceux d'un autre compte que celui affiché, y
+  compris lorsque la copie du stockage propre à l'onglet est en retard (les navigateurs ne propagent les
+  écritures entre onglets qu'avec un délai qu'ils ne garantissent pas ; deux clés séparées pouvaient alors
+  associer l'identifiant d'une session aux tokens d'une autre). Sinon, elle est annulée (`CanceledError`) et
+  l'onglet est rechargé (`AuthContext`, événement `storage`). Un renouvellement ordinaire des tokens ne recharge
+  rien. Aucun accès sans identifiants ni élévation de privilèges : le serveur appliquait les droits du compte
+  effectivement connecté dans le navigateur.
+- **Profil (`PATCH /api/v1/auth/me/`)** : `UserProfileSerializer` enregistrait tout l'utilisateur chargé au
+  début de la requête ; une désactivation du compte, un changement de mot de passe ou un retrait de droits
+  (`is_staff`, `is_superuser`) effectué pendant la requête était annulé. Seuls les champs de profil validés
+  (`username`, `first_name`, `last_name`) sont désormais écrits (`save(update_fields=…)`) ; corps vide : aucune
+  écriture. Les champs protégés envoyés dans le corps restaient déjà ignorés (aucune élévation de privilèges).
+- **Bouton** : un `disabled={false}` explicite réactivait un bouton en cours de chargement (double soumission
+  possible). L'état est calculé par `components/ui/buttonState.js` et appliqué après les propriétés transmises ;
+  `aria-busy` pendant le chargement, icône de chargement masquée aux lecteurs d'écran.
+
+### Améliorations
+
+- Tests du projet généré : 7 tests backend (`ProfileUpdateDoesNotOverwriteAccountStateTests` : désactivation,
+  mot de passe et droits modifiés pendant la requête, champs protégés, champs écrits, corps vide), 22 tests
+  `node --test` de session dans `client.test.js` (5 pour la déconnexion et le renouvellement, 10 pour l'identité
+  de session, 7 pour l'enregistrement unique, l'ancien stockage et les sessions rétablies), 24 tests dans
+  `multiTab.test.js` (12 scénarios à plusieurs onglets, joués avec et sans Web Locks, sur un modèle de navigateur
+  où chaque onglet a sa propre copie du stockage et reçoit les écritures des autres avec un retard choisi par le
+  test, sans hypothèse de durée ; `multiTabHarness.js`) et 7 tests du bouton (`buttonState.test.js`). Les défauts
+  corrigés ont été reproduits avant correction ; les tests de session échouent avec le code de `v0.6.1`. Ces
+  scénarios sont simulés : ils ne remplacent pas une vérification dans de vrais navigateurs.
+- Tests du générateur : mise à jour depuis la version publiée **0.6.1** (`tests/test_version_upgrade.py` :
+  `RELEASES`, `CLONE_EOL` = `lf`, situations A, B et C, SQLite et PostgreSQL ; variantes « autre poste » et
+  PostgreSQL réel en suite complète) ; nouveautés de la version vérifiées après chaque mise à jour.
+
+### Changements nécessitant une intervention manuelle
+
+- Après `copier update` : réinstaller les dépendances (`pip install -r backend/requirements.txt`, puis
+  `npm ci` dans `frontend/`) et relancer les tests.
+- Fichiers modifiés par cette version, à fusionner s'ils ont été personnalisés : `backend/accounts/serializers.py`,
+  `backend/accounts/tests.py`, `frontend/src/api/client.js`, `frontend/src/api/client.test.js`,
+  `frontend/src/api/auth.js`, `frontend/src/features/auth/session.js`,
+  `frontend/src/features/auth/AuthContext.jsx`, `frontend/src/components/ui/Button.jsx`, `frontend/package.json`,
+  `frontend/package-lock.json`. En cas de conflit sur le verrou npm, garder la version du modèle puis relancer
+  `npm install` pour les dépendances ajoutées par le projet.
+- Code qui appelait `endSession()` en supposant les tokens encore présents pendant l'appel : ils sont désormais
+  effacés dès le début de la déconnexion.
+- Fichiers ajoutés : `frontend/src/api/sessionIdentity.js`, `frontend/src/api/multiTab.test.js`,
+  `frontend/src/api/multiTabHarness.js` (banc d'essai des tests, jamais importé par l'application),
+  `frontend/src/components/ui/buttonState.js` et `buttonState.test.js`.
+- **Reconnexion unique** : les sessions ouvertes avant la mise à jour (tokens dans les clés `access_token` et
+  `refresh_token`) ne sont pas reprises, car rien ne garantit que ces deux clés appartiennent au même compte ;
+  elles sont retirées au premier chargement de la page et leur refresh token est révoqué (au mieux). Chaque
+  utilisateur se reconnecte une fois.
+- Code qui lisait ou écrivait les tokens dans `localStorage` : lire la session par `readSession()`
+  (`src/api/sessionIdentity.js`) et ouvrir une session personnalisée par `beginSession({ access, refresh })`
+  (`src/features/auth/session.js`), jamais par écriture directe. Requêtes hors de `src/api/client.js` (autre
+  instance d'axios, `fetch`) : non protégées. Une requête annulée après un changement de session rejette une
+  `CanceledError` (`axios.isCancel(error)`) juste avant le rechargement de l'onglet. `endSession()` est
+  désormais attendue sous le verrou commun aux onglets.
+
+### Limitations connues
+
+- **Sécurité** : tokens dans `localStorage` (exposés en cas de faille XSS) ; access token valide jusqu'à 15 min
+  après la déconnexion (seuls les refresh tokens sont révoqués) ; admin Django : changement de mot de passe et
+  enregistrement d'un utilisateur par `save()` complet (comportement standard de Django).
+- **Révocation « au mieux »** : restent valides côté serveur jusqu'à leur expiration (7 jours), sans être
+  conservés par le navigateur, un refresh token dont la révocation échoue (serveur injoignable pendant la
+  déconnexion, ou après un renouvellement devenu inutile), celui d'une session remplacée par une nouvelle
+  connexion sans déconnexion préalable, celui d'une session perdue par écrasement (ci-dessous) et celui qu'un autre
+  onglet a renouvelé juste avant une déconnexion faite dans un onglet dont la copie du stockage était en retard.
+- **Plusieurs onglets** : un changement de session recharge les autres onglets (saisies non enregistrées
+  perdues). Un onglet qui n'a pas encore reçu le changement agit encore sous le compte qu'il affiche (délai de
+  propagation non garanti par les navigateurs).
+- **Écrasement d'une session** : `localStorage` n'offre aucune écriture atomique entre onglets et le verrou Web
+  Locks ne garantit pas que la copie du stockage d'un onglet soit à jour. Plus rarement avec ce verrou, une
+  connexion ou une déconnexion peut être écrasée par le renouvellement d'une session plus ancienne dans un autre
+  onglet, deux connexions simultanées n'en conservent qu'une, et deux renouvellements simultanés de la même
+  session peuvent aboutir à une déconnexion. Effet : perte de session (reconnexion) ou rechargement sous la
+  session restée stockée, qui est alors celle affichée ; jamais une requête sous un autre compte que celui
+  affiché. Une session terminée rétablie ainsi est retirée et révoquée par l'onglet qui la voit ou au chargement
+  suivant ; la liste des sessions terminées est tenue au mieux. Sans Web Locks (navigateur ancien, page servie en
+  `http://` ailleurs que sur `localhost`), ces cas sont plus fréquents. Comportement vérifié par simulation ; la
+  vérification dans de vrais navigateurs (Chrome, Firefox) reste manuelle.
+- Le déploiement réel sur une plateforme cloud reste à valider (testé localement).
+
+---
+
 ## [0.6.1] — 2026-11-30
 
 Tag `v0.6.1` (commit de publication) : « Version 0.6.1 : corrections issues de la validation publique ». Le tag

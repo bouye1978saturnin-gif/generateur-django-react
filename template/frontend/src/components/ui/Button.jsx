@@ -1,4 +1,5 @@
 import { Loader2 } from 'lucide-react'
+import { buttonStateProps } from './buttonState.js'
 
 const variants = {
   primary:     'bg-primary-600 text-white hover:bg-primary-700 focus-visible:ring-primary-500',
@@ -18,11 +19,13 @@ export default function Button({
   variant = 'primary',
   size = 'md',
   loading = false,
+  disabled = false,
   className = '',
   ...props
 }) {
   return (
     <button
+      {...props}
       className={[
         'inline-flex items-center justify-center gap-2 rounded-md font-medium',
         'transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2',
@@ -31,10 +34,9 @@ export default function Button({
         sizes[size],
         className,
       ].join(' ')}
-      disabled={loading || props.disabled}
-      {...props}
+      {...buttonStateProps({ loading, disabled })}
     >
-      {loading && <Loader2 size={14} className="animate-spin" />}
+      {loading && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
       {children}
     </button>
   )

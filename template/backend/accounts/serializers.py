@@ -28,7 +28,21 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
+    # Seuls champs modifiables par l'utilisateur via PATCH /api/v1/auth/me/
+    EDITABLE_FIELDS = ("username", "first_name", "last_name")
+
     class Meta:
         model = User
         fields = ("id", "email", "username", "first_name", "last_name", "date_joined")
         read_only_fields = ("id", "email", "date_joined")
+
+    def update(self, instance, validated_data):
+        # N'écrire que les champs de profil validés : un save() complet réécrirait tout l'utilisateur chargé au
+        # début de la requête (is_active, mot de passe, is_staff, is_superuser…) et annulerait une modification
+        # faite entre-temps (désactivation du compte, changement de mot de passe, retrait de droits).
+        changed = [name for name in self.EDITABLE_FIELDS if name in validated_data]
+        for name in changed:
+            setattr(instance, name, validated_data[name])
+        if changed:
+            instance.save(update_fields=changed)
+        return instance

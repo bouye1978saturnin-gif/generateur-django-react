@@ -3,14 +3,16 @@
 Générateur [Copier](https://copier.readthedocs.io/) qui crée un projet Django + React indépendant :
 React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLite ou PostgreSQL.
 
-> **Versions.** Dernière version publiée (tag Git) : **`v0.6.1`** (version corrective de `v0.6.0` :
-> messages d'erreur de connexion en français, barre de navigation responsive, carte « Mon profil » lisible
-> sur petit écran, documentation Windows complétée). Les commits ajoutés ensuite sur la branche principale sont des
+> **Versions.** Dernière version publiée (tag Git) : **`v0.6.2`** (version corrective de sécurité de `v0.6.1` :
+> Django 5.2.19, React Router 7.18.5, déconnexion qui ne laisse aucun jeton dans le navigateur, session liée à
+> chaque onglet, profil enregistré champ par champ, bouton désactivé pendant le chargement). Les commits ajoutés
+> ensuite sur la branche principale sont des
 > changements **non publiés** : ils ne sont disponibles pour les projets qu'à partir de la version taguée
 > suivante.
 > Une version n'est utilisable qu'une fois son tag publié sur le dépôt Git : vérifier qu'il figure dans
-> `git ls-remote --tags` (voir ci-dessous) ; sinon, utiliser la dernière version listée (`v0.6.0` avant la
-> publication de `v0.6.1`).
+> `git ls-remote --tags` (voir ci-dessous) ; sinon, utiliser la dernière version listée (`v0.6.1` avant la
+> publication de `v0.6.2`). Tant que le tag `v0.6.2` n'y figure pas, `v0.6.2` n'est qu'une version **candidate**
+> en cours de validation : la dernière version effectivement publiée est alors `v0.6.1`.
 > Voir [CHANGELOG.md](CHANGELOG.md).
 
 Distribué sous licence **MIT** (voir [LICENSE](LICENSE)). Les projets générés appartiennent à leurs
@@ -118,12 +120,12 @@ python -m venv .venv-copier
 .venv-copier\Scripts\activate
 python -m pip install copier==9.19.1
 git ls-remote --tags https://github.com/bouye1978saturnin-gif/generateur-django-react.git
-copier copy --vcs-ref v0.6.1 https://github.com/bouye1978saturnin-gif/generateur-django-react.git gestion-stock
+copier copy --vcs-ref v0.6.2 https://github.com/bouye1978saturnin-gif/generateur-django-react.git gestion-stock
 ```
 
 - `git ls-remote --tags` liste les versions publiées ; `--vcs-ref` choisit la version (sans cette option :
-  dernière version taguée). Le tag passé à `--vcs-ref` doit figurer dans cette liste : si `v0.6.1` n'y est
-  pas encore, remplacer `v0.6.1` par la dernière version listée. Copier accepte aussi la forme courte
+  dernière version taguée). Le tag passé à `--vcs-ref` doit figurer dans cette liste : si `v0.6.2` n'y est
+  pas encore, remplacer `v0.6.2` par la dernière version listée. Copier accepte aussi la forme courte
   `gh:bouye1978saturnin-gif/generateur-django-react`.
 - Mise à jour ultérieure, **depuis le projet** : `copier update --skip-answered --defaults` (procédure
   complète dans le `README.md` du projet généré, section « Mettre à jour un projet généré »).
@@ -136,8 +138,8 @@ Les sections suivantes concernent le **dossier local** du générateur (maintene
 
 ### Version taguée ou commit non tagué
 
-Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (`v0.6.1` une
-fois ce tag créé, `v0.6.0` auparavant ; `git tag -l` liste les tags du dossier local), et non depuis l'état
+Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (`v0.6.2` une
+fois ce tag créé, `v0.6.1` auparavant ; `git tag -l` liste les tags du dossier local), et non depuis l'état
 courant du dépôt. C'est le comportement attendu pour un projet réel :
 
 - un projet généré depuis un **tag** pourra être mis à jour vers une version plus récente ;
@@ -152,7 +154,7 @@ Les commandes se lancent **depuis le dossier du générateur**. Toujours désign
 copier copy "$PWD" ..\gestion-stock
 
 # Version précise : un tag existant (git tag -l)
-copier copy --vcs-ref v0.6.1 "$PWD" ..\gestion-stock
+copier copy --vcs-ref v0.6.2 "$PWD" ..\gestion-stock
 
 # Non interactif, SQLite
 copier copy --defaults -d project_name=gestion-stock -d "app_display_name=Gestion de stock" `
@@ -247,7 +249,7 @@ $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item 
 python -m unittest discover -s tests -p "test_structure_lock.py" -v
 
 # Version candidate préparée mais pas encore taguée (voir « Publier une version » dans CLAUDE.md)
-$env:GENERATOR_RELEASE = "v0.6.1"; python -m unittest discover -s tests -p "test_documentation.py" -v; Remove-Item Env:GENERATOR_RELEASE
+$env:GENERATOR_RELEASE = "v0.6.2"; python -m unittest discover -s tests -p "test_documentation.py" -v; Remove-Item Env:GENERATOR_RELEASE
 ```
 
 Projets PostgreSQL :
@@ -270,6 +272,17 @@ Projets PostgreSQL :
 
 ## Limites connues
 
+- **Sécurité des projets générés** (détail : README du projet, « Protections de sécurité incluses ») : tokens
+  JWT stockés dans `localStorage` (exposés en cas de faille XSS) ; access token valide jusqu'à 15 min après
+  la déconnexion (seuls les refresh tokens sont révoqués) ; un refresh token dont la révocation échoue (serveur
+  injoignable) ou celui d'une session remplacée par une nouvelle connexion sans déconnexion reste valide côté
+  serveur jusqu'à son expiration (7 jours), sans être conservé par le navigateur ; plusieurs onglets : une
+  connexion ou une déconnexion dans un onglet annule les requêtes des autres onglets et les recharge (saisies
+  non enregistrées perdues), un onglet qui n'a pas encore reçu ce changement (retard de propagation non garanti
+  par les navigateurs) agit encore sous le compte qu'il affiche, et une connexion, une déconnexion ou un
+  renouvellement simultanés dans deux onglets peuvent, rarement, faire perdre une session (reconnexion
+  nécessaire) sans qu'aucune requête soit envoyée sous un autre compte que celui affiché ; changement de mot de passe dans l'admin Django par enregistrement complet de
+  l'utilisateur (comportement standard).
 - `copier update` peut produire des conflits (marqueurs, migrations concurrentes) qui exigent une
   intervention manuelle ; Copier renvoie 0 malgré eux.
 - Copier 9.19.1 affiche `Make sure Git >= 2.24 is installed to improve updates.` avec un Git récent

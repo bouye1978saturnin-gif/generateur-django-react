@@ -1,4 +1,5 @@
 import logging
+import secrets
 from datetime import timedelta
 from unittest import mock
 
@@ -11,6 +12,8 @@ from rest_framework.test import APIClient, APITestCase
 from rest_framework import status
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+
+from .serializers import UserProfileSerializer
 
 User = get_user_model()
 
@@ -577,3 +580,90 @@ class LogoutErrorTests(AuthAPITestCase):
         """Limite connue : la blacklist ne porte que sur les refresh tokens."""
         self.client.post(LOGOUT_URL, {'refresh': self.refresh_token})
         self.assertEqual(self.client.get(ME_URL).status_code, status.HTTP_200_OK)
+
+
+class ProfileUpdateDoesNotOverwriteAccountStateTests(AuthAPITestCase):
+    """PATCH /auth/me/ n'écrit que les champs de profil : l'état du compte modifié entre-temps est conservé.
+
+    L'utilisateur est chargé au début de la requête (authentification JWT) ; une modification concurrente est
+    simulée pendant la validation, après ce chargement et avant l'enregistrement.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.new_password = f'Nv-{secrets.token_urlsafe(16)}'  # aléatoire : aucun mot de passe littéral
+        self.user = User.objects.create_user(
+            email=VALID_USER['email'], username=VALID_USER['username'], password=VALID_USER['password'],
+        )
+        login = self.client.post(LOGIN_URL, {'email': VALID_USER['email'], 'password': VALID_USER['password']})
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {login.data['access']}")
+
+    def patch_during_concurrent_change(self, body, concurrent_change):
+        original_validate = UserProfileSerializer.validate
+
+        def validate(serializer, attrs):
+            concurrent_change()
+            return original_validate(serializer, attrs)
+
+        with mock.patch.object(UserProfileSerializer, 'validate', autospec=True, side_effect=validate):
+            return self.client.patch(ME_URL, body)
+
+    def test_concurrent_deactivation_is_not_undone(self):
+        response = self.patch_during_concurrent_change(
+            {'first_name': 'Alice'}, lambda: User.objects.filter(pk=self.user.pk).update(is_active=False))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active, 'la désactivation concurrente doit être conservée')
+        self.assertEqual(self.user.first_name, 'Alice')
+
+    def test_concurrent_password_change_is_not_undone(self):
+        def change_password():
+            account = User.objects.get(pk=self.user.pk)
+            account.set_password(self.new_password)
+            account.save(update_fields=['password'])
+
+        response = self.patch_during_concurrent_change({'last_name': 'Martin'}, change_password)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.new_password), 'le nouveau mot de passe doit être conservé')
+        self.assertFalse(self.user.check_password(VALID_USER['password']))
+
+    def test_concurrent_privilege_removal_is_not_undone(self):
+        User.objects.filter(pk=self.user.pk).update(is_staff=True, is_superuser=True)
+        response = self.patch_during_concurrent_change(
+            {'username': 'nouveau_nom'},
+            lambda: User.objects.filter(pk=self.user.pk).update(is_staff=False, is_superuser=False))
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_staff, 'le retrait du statut administratif doit être conservé')
+        self.assertFalse(self.user.is_superuser, 'le retrait des droits doit être conservé')
+        self.assertEqual(self.user.username, 'nouveau_nom')
+
+    def test_protected_fields_in_body_are_ignored(self):
+        before = User.objects.get(pk=self.user.pk)
+        response = self.client.patch(ME_URL, {
+            'is_active': False, 'is_staff': True, 'is_superuser': True, 'password': 'autre-mot-de-passe',
+            'email': 'autre@example.com', 'date_joined': '2000-01-01T00:00:00Z', 'last_login': None,
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.user.refresh_from_db()
+        for field in ('is_active', 'is_staff', 'is_superuser', 'password', 'email', 'date_joined', 'last_login'):
+            with self.subTest(champ=field):
+                self.assertEqual(getattr(self.user, field), getattr(before, field))
+
+    def test_only_validated_profile_fields_are_written(self):
+        with mock.patch.object(User, 'save', autospec=True) as save:
+            response = self.client.patch(ME_URL, {'first_name': 'Alice', 'is_staff': True})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        save.assert_called_once()
+        self.assertEqual(save.call_args.kwargs.get('update_fields'), ['first_name'])
+
+    def test_empty_patch_writes_nothing(self):
+        with mock.patch.object(User, 'save', autospec=True) as save:
+            response = self.client.patch(ME_URL, {})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        save.assert_not_called()
+
+    def test_editable_fields_match_writable_serializer_fields(self):
+        writable = {name for name, field in UserProfileSerializer().fields.items() if not field.read_only}
+        self.assertEqual(writable, set(UserProfileSerializer.EDITABLE_FIELDS))

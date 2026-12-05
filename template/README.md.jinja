@@ -686,13 +686,47 @@ git revert --no-edit HASH_DU_COMMIT
 | Limitation de débit | Par IP : connexion 10/min, inscription 5/h, renouvellement du token 30/min (réponse 429). Compteurs en mémoire, propres à chaque worker : ce n'est pas une protection contre une attaque distribuée |
 | IP client | `X-Forwarded-For` ignoré par défaut (`DRF_NUM_PROXIES=0`) : un client ne peut pas falsifier son IP pour contourner les limites |
 | JWT | Access token 15 min, refresh token 7 jours, rotation et blacklist de l'ancien refresh token |
-| Déconnexion | Le frontend envoie le refresh token courant, même après une rotation ; l'état local est nettoyé même si le serveur échoue. Une panne serveur n'est pas masquée en « token invalide » |
-| Client API | Un seul renouvellement pour des requêtes concurrentes, pas de boucle, pas de renouvellement sur les endpoints d'authentification |
+| Déconnexion | La session (identifiant et tokens, un seul enregistrement) est effacée du navigateur **avant** l'appel au serveur (un rechargement pendant la déconnexion ne laisse aucun token dans le navigateur), puis son refresh token est révoqué (renouvelé puis révoqué si l'access token a expiré), sous le verrou commun aux onglets quand le navigateur le fournit (voir « Session par onglet »). L'access token, non révocable, reste valide jusqu'à son expiration (15 min). Une panne serveur n'est pas masquée en « token invalide » |
+| Client API | Un seul renouvellement pour des requêtes concurrentes, pas de boucle, pas de renouvellement sur les endpoints d'authentification. Le renouvellement se fait sous le verrou commun aux onglets : un onglet qui l'attendait reprend les tokens déjà renouvelés par un autre. Une réponse de renouvellement arrivée après une déconnexion ou une autre connexion n'est écrite que si la session stockée est toujours celle renouvelée ; sinon elle est ignorée et le refresh token qu'elle contient est révoqué |
+| Session par onglet | La session est stockée dans **un seul enregistrement** `localStorage` (`auth_session` : identifiant aléatoire créé à chaque connexion, access token et refresh token), toujours lu et écrit d'un bloc ; chaque onglet retient l'identifiant de la session sous laquelle son interface a été construite (`src/api/sessionIdentity.js`). Une requête n'est envoyée, rejouée après renouvellement ou transmise à la page qu'avec les tokens d'un enregistrement portant cet identifiant, lu en une seule fois : elle n'utilise pas les tokens d'un autre compte que celui affiché par l'onglet, y compris lorsque la copie du stockage propre à l'onglet est en retard sur les autres onglets. Sinon, elle est annulée (`CanceledError`, `axios.isCancel(error)`) et l'onglet est rechargé ; une requête lancée avant une reconnexion dans le même onglet n'est pas rejouée sous le nouveau compte. Un renouvellement ordinaire ne recharge rien. Connexion, renouvellement et déconnexion écrivent sous un verrou commun aux onglets (Web Locks) quand le navigateur le fournit. Les sessions terminées (remplacées ou fermées) sont notées : si une écriture tardive d'un autre onglet en rétablit une, elle n'est jamais adoptée, et l'onglet qui la voit, ou le chargement suivant d'une page, la retire et la révoque. Scénarios vérifiés par `src/api/multiTab.test.js` (copies du stockage en retard, avec et sans Web Locks) |
+| Profil (`PATCH /auth/me/`) | Seuls `username`, `first_name` et `last_name` sont modifiables et enregistrés (`save(update_fields=…)`) : une désactivation, un changement de mot de passe ou un retrait de droits effectué pendant la requête n'est jamais annulé |
 | HTTPS (`DEBUG=False`) | Redirection HTTPS, HSTS 1 an (preload désactivé par défaut), cookies sécurisés. En-tête de proxy pris en compte seulement si `TRUST_PROXY_SSL_HEADER=True` |
 | Admin | Chemin configurable (`DJANGO_ADMIN_PATH`) ; il ne remplace pas l'authentification de l'admin |
 | Journaux | Avertissements et erreurs Django vers la console, sans en-têtes, corps de requête ni tokens |
 
-Limite connue : un access token reste valide jusqu'à son expiration (15 min) après la déconnexion ; les tokens sont stockés dans `localStorage`.
+Limites connues (sécurité) :
+
+- Un access token reste valide jusqu'à son expiration (15 min) après la déconnexion (la liste noire ne porte que
+  sur les refresh tokens).
+- Les tokens sont stockés dans `localStorage` : une faille XSS dans l'application permettrait de les lire.
+  N'insérez jamais de HTML non maîtrisé (`dangerouslySetInnerHTML`) et limitez les scripts tiers.
+- Révocation : seuls les refresh tokens sont révoqués (liste noire). Restent valides côté serveur jusqu'à leur
+  expiration (7 jours), sans être conservés par le navigateur : un refresh token dont la révocation échoue (serveur
+  injoignable pendant la déconnexion, ou après un renouvellement devenu inutile), celui d'une session remplacée par
+  une nouvelle connexion **sans déconnexion préalable**, celui d'une session perdue par écrasement, et celui qu'un
+  autre onglet a renouvelé juste avant une déconnexion faite dans un onglet dont la copie du stockage était en
+  retard. Déconnectez-vous avant de changer de compte.
+- Plusieurs onglets : une connexion ou une déconnexion dans un onglet recharge les autres onglets ; les saisies
+  non enregistrées y sont perdues. Chaque navigateur ne transmet les écritures d'un onglet aux autres qu'avec un
+  retard qu'il ne garantit pas : tant qu'il n'a pas reçu le changement, un onglet continue d'agir sous le compte
+  qu'il affiche. Une requête déjà traitée par le serveur avant ce changement l'a été sous le compte qui l'avait
+  lancée. La protection ne couvre que les requêtes passant par `src/api/client.js` : une autre instance d'axios ou
+  `fetch` n'est pas contrôlée, et une connexion personnalisée doit passer par `beginSession()`
+  (`src/features/auth/session.js`) au lieu d'écrire dans `localStorage`.
+- Écrasement d'une session : `localStorage` n'offre aucune écriture atomique entre onglets, et le verrou Web Locks
+  ne garantit pas que la copie du stockage d'un onglet soit à jour. Plus rarement avec ce verrou, une connexion
+  ou une déconnexion faite dans un onglet peut donc être écrasée par le renouvellement d'une session plus ancienne
+  dans un autre, deux connexions simultanées n'en conservent qu'une, et deux renouvellements simultanés de la même
+  session peuvent aboutir à une déconnexion. L'effet porte sur la disponibilité : une reconnexion peut être
+  nécessaire, ou l'onglet est rechargé sous la session restée stockée et affiche ce compte. Une session déjà
+  terminée (déconnexion ou remplacement) qui serait rétablie ainsi est retirée et révoquée par l'onglet qui la
+  voit, ou au chargement suivant d'une page ; la liste des sessions terminées est tenue au mieux (deux onglets qui
+  terminent une session au même instant peuvent en omettre une, qui n'est alors retirée que par l'onglet qui l'a
+  terminée, s'il est encore ouvert). Sans Web Locks (navigateur ancien, ou page servie en `http://` ailleurs que sur `localhost`, par exemple
+  `http://192.168.x.x`), ces cas sont plus fréquents ; les contrôles d'identité restent les mêmes.
+- Admin Django : le changement de mot de passe et l'enregistrement d'un utilisateur réécrivent toute la fiche
+  (comportement standard de Django) ; une modification faite au même moment par un autre administrateur peut
+  être annulée.
 
 ---
 

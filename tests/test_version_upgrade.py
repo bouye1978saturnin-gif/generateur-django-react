@@ -1,4 +1,5 @@
-"""Mise à jour des projets générés avec les VRAIES versions publiées (v0.4.0, v0.5.0 : lot E2.7 ; v0.6.0 : E3.5 ter).
+"""Mise à jour des projets générés avec les VRAIES versions publiées (v0.4.0, v0.5.0 : lot E2.7 ; v0.6.0 : E3.5 ter ;
+v0.6.1 : préparation de v0.6.2).
 
 Le dépôt de modèle est un clone temporaire du dépôt réel (vrais tags, empreintes vérifiées : RELEASES) auquel
 l'état courant — y compris une version candidate non commitée — est ajouté sous le tag fictif v0.99.0, dans le
@@ -20,7 +21,7 @@ Depuis v0.6.0 (projets déjà verrouillés) : idempotence (seconde mise à jour 
 lien ajouté dans Navbar.jsx, zone réécrite par la version courante ⇒ conflit détecté (marqueurs, index,
 check_update.py code 2), résolu en reportant le lien dans navigation.js, puis idempotence.
 
-Suite rapide : 20 scénarios (v0.4.0, v0.5.0, v0.6.0 × SQLite, PostgreSQL × A, B, C, et D depuis v0.6.0) et la
+Suite rapide : 26 scénarios (v0.4.0, v0.5.0, v0.6.0, v0.6.1 × SQLite, PostgreSQL × A, B, C, et D depuis v0.6.0) et la
 source relative (`_src_path: .`, contournement documenté). Suite complète (GENERATOR_FULL=1) : variantes « autre
 poste » (clone sous core.autocrlf=true : copie de travail CRLF sans .gitattributes, LF imposé par celui du
 modèle depuis v0.6.0 ; attentes déclarées dans CLONE_EOL), PostgreSQL réel isolé (Docker), npm.
@@ -58,13 +59,14 @@ RELEASES = {
     "v0.4.0": ("80d6508bb7eddde2ec0c70fa5fc0e7fa7f9116e4", "e8b8fb88f0ae3d7d957a962ad7b2923bf35c075b"),
     "v0.5.0": ("0cfd317aec40170ab643a133d7463409fd1db883", "a42997ef23b8ee2d043d1350ba213e93878cdfb3"),
     "v0.6.0": ("8ad4b32a05f2b909317e3dad9f052a15a6a08322", "0ce5ed438f11074bcff13368655a9b0a7d0e256f"),
+    "v0.6.1": ("cfc57d8e3da446fe368f28dcabd657868ec43bda", "24e87271dc75665e5fe7cff693a91df7e0b6e1b9"),
 }
 SOURCES = tuple(RELEASES)
 # Fins de ligne attendues de la copie de travail d'un clone sous core.autocrlf=true (variante « autre poste »),
 # à déclarer explicitement pour chaque version de RELEASES (aucune valeur par défaut) :
 #   "crlf" : projet généré sans .gitattributes (v0.4.0, v0.5.0), Git convertit la copie de travail en CRLF ;
 #   "lf"   : .gitattributes du modèle (`* text=auto eol=lf`, depuis v0.6.0), LF imposé malgré core.autocrlf.
-CLONE_EOL = {"v0.4.0": "crlf", "v0.5.0": "crlf", "v0.6.0": "lf"}
+CLONE_EOL = {"v0.4.0": "crlf", "v0.5.0": "crlf", "v0.6.0": "lf", "v0.6.1": "lf"}
 CLONE_EOL_FILES = ("README.md", "frontend/src/App.jsx")
 JWT_FR = "Aucun compte actif n'a été trouvé avec les identifiants fournis"
 NAVBAR = "frontend/src/components/ui/Navbar.jsx"
@@ -383,11 +385,23 @@ class UpgradeChecks:
         return real, eol_only
 
     def assert_current_features(self, project):
-        """Nouveautés de la version courante présentes : traduction JWT (P5), navigation responsive (P6)."""
+        """Nouveautés de la version courante présentes : traduction JWT (P5), navigation responsive (P6),
+        profil enregistré champ par champ (C3), bouton désactivé pendant le chargement (C4), fin de session (S1),
+        renouvellement périmé ignoré (S2), identité de session par onglet (S3, nouveau fichier sessionIdentity.js) et
+        enregistrement unique de session sous verrou entre onglets (S4, nouveaux fichiers multiTab*.js)."""
         read = lambda relative: (project / relative).read_bytes().decode("utf-8")  # noqa: E731
         self.assertIn('    "rest_framework_simplejwt",', read(f"backend/{PACKAGE}/settings.py"))
         self.assertIn("export function navigationLinks", read(NAVIGATION))
         self.assertIn("navigationLinks(isAuthenticated)", read(NAVBAR))
+        self.assertIn("instance.save(update_fields=changed)", read("backend/accounts/serializers.py"))
+        self.assertIn("{...buttonStateProps({ loading, disabled })}", read("frontend/src/components/ui/Button.jsx"))
+        self.assertIn("await revoke(closeSession())", read("frontend/src/features/auth/session.js"))
+        self.assertIn("const changed = sessionError(original, record)", read("frontend/src/api/client.js"))
+        self.assertIn("export const SESSION_KEY = 'auth_session'", read("frontend/src/api/sessionIdentity.js"))
+        self.assertIn("export function watchSessionChanges", read("frontend/src/api/sessionIdentity.js"))
+        self.assertIn("watchSessionChanges(window, () => settleSessionChange().finally(() => window.location.reload()))",
+                      read("frontend/src/features/auth/AuthContext.jsx"))
+        self.assertIn("export function identityViolations", read("frontend/src/api/multiTabHarness.js"))
         probe = ("from django.utils import translation; translation.activate('fr'); "
                  "print('JWT', translation.gettext('No active account found with the given credentials'))")
         code, output = self.execute([BACKEND_PYTHON, "manage.py", "shell", "-c", probe], project / "backend",
@@ -439,6 +453,15 @@ class UpgradeChecks:
 
     def test_v0_6_0_c_business(self):
         self.scenario("v0.6.0", "C")
+
+    def test_v0_6_1_a_unmodified(self):
+        self.scenario("v0.6.1", "A")
+
+    def test_v0_6_1_b_customized(self):
+        self.scenario("v0.6.1", "B")
+
+    def test_v0_6_1_c_business(self):
+        self.scenario("v0.6.1", "C")
 
     def test_v0_6_0_d_navbar_conflict_resolved(self):
         """Lien ajouté dans Navbar.jsx v0.6.0 (zone réécrite) : conflit détecté, résolu, données et .env intacts."""
