@@ -18,7 +18,7 @@ Aucun changement non publié pour l'instant.
 
 ---
 
-## [0.6.2] — 2026-12-02
+## [0.6.2] — 2026-12-10
 
 Tag `v0.6.2` (commit de publication) : « Version 0.6.2 : corrections de sécurité ». Le tag annoté désigne le
 commit validé qui contient cette section ; son empreinte ne peut pas figurer dans ce commit.
