@@ -5,15 +5,12 @@ React 19 · Vite 8 · Tailwind CSS 4 · Django 5.2 · DRF · Simple JWT · SQLit
 
 > **Versions.** Dernière version publiée (tag Git) : **`v0.6.2`** (version corrective de sécurité de `v0.6.1` :
 > Django 5.2.19, React Router 7.18.5, déconnexion qui ne laisse aucun jeton dans le navigateur, session liée à
-> chaque onglet, profil enregistré champ par champ, bouton désactivé pendant le chargement). Les commits ajoutés
-> ensuite sur la branche principale sont des
-> changements **non publiés** : ils ne sont disponibles pour les projets qu'à partir de la version taguée
-> suivante.
-> Une version n'est utilisable qu'une fois son tag publié sur le dépôt Git : vérifier qu'il figure dans
-> `git ls-remote --tags` (voir ci-dessous) ; sinon, utiliser la dernière version listée (`v0.6.1` avant la
-> publication de `v0.6.2`). Tant que le tag `v0.6.2` n'y figure pas, `v0.6.2` n'est qu'une version **candidate**
-> en cours de validation : la dernière version effectivement publiée est alors `v0.6.1`.
-> Voir [CHANGELOG.md](CHANGELOG.md).
+> chaque onglet, profil enregistré champ par champ, bouton désactivé pendant le chargement), publiée le
+> 2026-12-10 avec ses [notes de version](https://github.com/bouye1978saturnin-gif/generateur-django-react/releases/tag/v0.6.2).
+> Les commits ajoutés ensuite sur la branche principale sont des changements **non publiés** : ils ne sont
+> disponibles pour les projets qu'à partir de la version taguée suivante.
+> Une version n'est utilisable qu'une fois son tag publié sur le dépôt Git : `git ls-remote --tags` (voir
+> ci-dessous) liste les versions publiées. Voir [CHANGELOG.md](CHANGELOG.md).
 
 Distribué sous licence **MIT** (voir [LICENSE](LICENSE)). Les projets générés appartiennent à leurs
 auteurs, qui choisissent librement leur propre licence.
@@ -124,11 +121,12 @@ copier copy --vcs-ref v0.6.2 https://github.com/bouye1978saturnin-gif/generateur
 ```
 
 - `git ls-remote --tags` liste les versions publiées ; `--vcs-ref` choisit la version (sans cette option :
-  dernière version taguée). Le tag passé à `--vcs-ref` doit figurer dans cette liste : si `v0.6.2` n'y est
-  pas encore, remplacer `v0.6.2` par la dernière version listée. Copier accepte aussi la forme courte
+  dernière version taguée). Le tag passé à `--vcs-ref` doit figurer dans cette liste (`v0.6.2` : dernière
+  version publiée). Copier accepte aussi la forme courte
   `gh:bouye1978saturnin-gif/generateur-django-react`.
-- Mise à jour ultérieure, **depuis le projet** : `copier update --skip-answered --defaults` (procédure
-  complète dans le `README.md` du projet généré, section « Mettre à jour un projet généré »).
+- Mise à jour ultérieure, **depuis le projet** : `copier update --skip-answered --defaults` (dernière version
+  taguée), ou `copier update --skip-answered --defaults --vcs-ref v0.6.2` pour cibler explicitement `v0.6.2`
+  (procédure complète dans le `README.md` du projet généré, section « Mettre à jour un projet généré »).
 - Ne jamais générer depuis une **archive ZIP** du dépôt ou une copie de dossier : sans dépôt Git, Copier
   ne connaît pas les versions taguées et le projet ne pourra pas être mis à jour ; une copie de dossier
   local peut en outre contenir des fichiers ignorés par Git (`.env`, base locale, dépendances) qui
@@ -138,8 +136,8 @@ Les sections suivantes concernent le **dossier local** du générateur (maintene
 
 ### Version taguée ou commit non tagué
 
-Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (`v0.6.2` une
-fois ce tag créé, `v0.6.1` auparavant ; `git tag -l` liste les tags du dossier local), et non depuis l'état
+Sans option `--vcs-ref`, Copier génère depuis la **dernière version taguée** du générateur (actuellement
+`v0.6.2` ; `git tag -l` liste les tags du dossier local), et non depuis l'état
 courant du dépôt. C'est le comportement attendu pour un projet réel :
 
 - un projet généré depuis un **tag** pourra être mis à jour vers une version plus récente ;
@@ -208,6 +206,10 @@ généré (section « Mettre à jour un projet généré »). Les outils `script
 `init_env.py --add-missing` sont présents dans les projets à partir de `v0.6.0` ; un projet `v0.4.0` ou
 `v0.5.0` les reçoit lors de sa première mise à jour vers `v0.6.0`.
 
+Avant toute mise à jour, sauvegarder la base de données (SQLite : copie de `backend/db.sqlite3`, serveur
+arrêté ; PostgreSQL : section « Sauvegarder et restaurer la base » du `README.md` du projet), `backend/.env`
+(contient des secrets : copie hors du dépôt Git) et commiter les personnalisations (`git status` vide).
+
 ```powershell
 git status
 git switch -c mise-a-jour-modele
@@ -215,6 +217,10 @@ copier update --skip-answered --defaults
 python scripts/check_update.py
 python scripts/init_env.py --add-missing
 ```
+
+`copier update` sans `--vcs-ref` met à jour vers la **dernière version taguée**. Pour cibler une version
+précise, par exemple `v0.6.2`, utiliser `copier update --skip-answered --defaults --vcs-ref v0.6.2` (Copier
+9.19.1 ; le tag doit figurer dans `git ls-remote --tags`).
 
 - **`copier update` ne garantit pas une fusion sans conflit**, et son code de sortie 0 ne le prouve pas :
   examiner `git status` et `git diff`, puis le diagnostic `check_update.py`.

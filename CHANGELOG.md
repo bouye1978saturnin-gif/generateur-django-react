@@ -14,14 +14,18 @@ corrections, changements nécessitant une intervention manuelle et limitations c
 Changements présents sur la branche principale après le dernier tag, **disponibles pour les projets
 seulement à partir de la prochaine version taguée**.
 
-Aucun changement non publié pour l'instant.
+### Documentation
+
+- Maintenance documentaire après la publication de `v0.6.2` (`README.md` racine, `CHANGELOG.md`) : empreinte du
+  commit de `v0.6.2`, liste complète des fichiers modifiés par `v0.6.2`, formulations conditionnelles devenues
+  inutiles, commande de mise à jour vers une version précise (`--vcs-ref`). Aucun changement du modèle : les
+  projets générés ne sont pas concernés.
 
 ---
 
 ## [0.6.2] — 2026-12-10
 
-Tag `v0.6.2` (commit de publication) : « Version 0.6.2 : corrections de sécurité ». Le tag annoté désigne le
-commit validé qui contient cette section ; son empreinte ne peut pas figurer dans ce commit.
+Tag `v0.6.2` (commit `8ec3af1`) : « Version 0.6.2 : corrections de sécurité ».
 
 ### Notes de version
 
@@ -109,7 +113,8 @@ commit validé qui contient cette section ; son empreinte ne peut pas figurer da
   `backend/accounts/tests.py`, `frontend/src/api/client.js`, `frontend/src/api/client.test.js`,
   `frontend/src/api/auth.js`, `frontend/src/features/auth/session.js`,
   `frontend/src/features/auth/AuthContext.jsx`, `frontend/src/components/ui/Button.jsx`, `frontend/package.json`,
-  `frontend/package-lock.json`. En cas de conflit sur le verrou npm, garder la version du modèle puis relancer
+  `frontend/package-lock.json`, ainsi que `backend/requirements.txt` et `README.md` (ces deux derniers ajoutés à
+  la liste après la publication : ils étaient bien modifiés par `v0.6.2`). En cas de conflit sur le verrou npm, garder la version du modèle puis relancer
   `npm install` pour les dépendances ajoutées par le projet.
 - Code qui appelait `endSession()` en supposant les tokens encore présents pendant l'appel : ils sont désormais
   effacés dès le début de la déconnexion.
