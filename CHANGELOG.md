@@ -21,6 +21,13 @@ seulement à partir de la prochaine version taguée**.
   inutiles, commande de mise à jour vers une version précise (`--vcs-ref`). Aucun changement du modèle : les
   projets générés ne sont pas concernés.
 
+### Améliorations
+
+- Tests du générateur : mise à jour depuis la version publiée **0.6.2** (`tests/test_version_upgrade.py` :
+  `RELEASES`, `CLONE_EOL` = `lf`, situations A, B et C, SQLite et PostgreSQL ; variantes « autre poste » et
+  PostgreSQL réel en suite complète). Pas de situation D depuis 0.6.2 (modèle identique à la version courante).
+  Suite rapide : 32 scénarios de mise à jour au lieu de 26.
+
 ---
 
 ## [0.6.2] — 2026-12-10

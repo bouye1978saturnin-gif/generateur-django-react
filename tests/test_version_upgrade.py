@@ -1,5 +1,5 @@
 """Mise à jour des projets générés avec les VRAIES versions publiées (v0.4.0, v0.5.0 : lot E2.7 ; v0.6.0 : E3.5 ter ;
-v0.6.1 : préparation de v0.6.2).
+v0.6.1 : préparation de v0.6.2 ; v0.6.2 : chantier 2.2).
 
 Le dépôt de modèle est un clone temporaire du dépôt réel (vrais tags, empreintes vérifiées : RELEASES) auquel
 l'état courant — y compris une version candidate non commitée — est ajouté sous le tag fictif v0.99.0, dans le
@@ -19,9 +19,11 @@ pour octet. Aucune réponse de .copier-answers.yml n'est jamais modifiée à la 
 
 Depuis v0.6.0 (projets déjà verrouillés) : idempotence (seconde mise à jour sans effet) et situation D :
 lien ajouté dans Navbar.jsx, zone réécrite par la version courante ⇒ conflit détecté (marqueurs, index,
-check_update.py code 2), résolu en reportant le lien dans navigation.js, puis idempotence.
+check_update.py code 2), résolu en reportant le lien dans navigation.js, puis idempotence. Pas de situation D
+depuis v0.6.2 : son modèle est identique à la version courante, aucune zone de Navbar.jsx n'est réécrite.
 
-Suite rapide : 26 scénarios (v0.4.0, v0.5.0, v0.6.0, v0.6.1 × SQLite, PostgreSQL × A, B, C, et D depuis v0.6.0) et la
+Suite rapide : 32 scénarios (v0.4.0, v0.5.0, v0.6.0, v0.6.1, v0.6.2 × SQLite, PostgreSQL × A, B, C, et D depuis
+v0.6.0) et la
 source relative (`_src_path: .`, contournement documenté). Suite complète (GENERATOR_FULL=1) : variantes « autre
 poste » (clone sous core.autocrlf=true : copie de travail CRLF sans .gitattributes, LF imposé par celui du
 modèle depuis v0.6.0 ; attentes déclarées dans CLONE_EOL), PostgreSQL réel isolé (Docker), npm.
@@ -60,13 +62,14 @@ RELEASES = {
     "v0.5.0": ("0cfd317aec40170ab643a133d7463409fd1db883", "a42997ef23b8ee2d043d1350ba213e93878cdfb3"),
     "v0.6.0": ("8ad4b32a05f2b909317e3dad9f052a15a6a08322", "0ce5ed438f11074bcff13368655a9b0a7d0e256f"),
     "v0.6.1": ("cfc57d8e3da446fe368f28dcabd657868ec43bda", "24e87271dc75665e5fe7cff693a91df7e0b6e1b9"),
+    "v0.6.2": ("9e1712d91fc5645d42a0c274cb8b87429ef9b237", "8ec3af143646ede6ffc9d17edeb6cbbd0b445445"),
 }
 SOURCES = tuple(RELEASES)
 # Fins de ligne attendues de la copie de travail d'un clone sous core.autocrlf=true (variante « autre poste »),
 # à déclarer explicitement pour chaque version de RELEASES (aucune valeur par défaut) :
 #   "crlf" : projet généré sans .gitattributes (v0.4.0, v0.5.0), Git convertit la copie de travail en CRLF ;
 #   "lf"   : .gitattributes du modèle (`* text=auto eol=lf`, depuis v0.6.0), LF imposé malgré core.autocrlf.
-CLONE_EOL = {"v0.4.0": "crlf", "v0.5.0": "crlf", "v0.6.0": "lf", "v0.6.1": "lf"}
+CLONE_EOL = {"v0.4.0": "crlf", "v0.5.0": "crlf", "v0.6.0": "lf", "v0.6.1": "lf", "v0.6.2": "lf"}
 CLONE_EOL_FILES = ("README.md", "frontend/src/App.jsx")
 JWT_FR = "Aucun compte actif n'a été trouvé avec les identifiants fournis"
 NAVBAR = "frontend/src/components/ui/Navbar.jsx"
@@ -425,7 +428,7 @@ class UpgradeChecks:
         if source not in OLD_RELEASES:
             self.assert_idempotent(project)
 
-    # ── Suite rapide : 2 versions × 3 situations ─────────────────────────────
+    # ── Suite rapide : 5 versions × 3 situations ─────────────────────────────
 
     def test_v0_4_0_a_unmodified(self):
         self.scenario("v0.4.0", "A")
@@ -462,6 +465,15 @@ class UpgradeChecks:
 
     def test_v0_6_1_c_business(self):
         self.scenario("v0.6.1", "C")
+
+    def test_v0_6_2_a_unmodified(self):
+        self.scenario("v0.6.2", "A")
+
+    def test_v0_6_2_b_customized(self):
+        self.scenario("v0.6.2", "B")
+
+    def test_v0_6_2_c_business(self):
+        self.scenario("v0.6.2", "C")
 
     def test_v0_6_0_d_navbar_conflict_resolved(self):
         """Lien ajouté dans Navbar.jsx v0.6.0 (zone réécrite) : conflit détecté, résolu, données et .env intacts."""
