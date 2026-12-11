@@ -14,7 +14,7 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 | `tests/test_update.py`, `tests/test_update_migrations.py` | `copier update` : personnalisations (E2.2), migrations concurrentes (E2.3) |
 | `tests/test_update_code_merge.py` | Fusion de code personnalisé (`settings.py`, `urls.py`, `Navbar.jsx`), conflit résolu à la main, idempotence, SQLite et PostgreSQL (E3.5) |
 | `tests/test_check_update.py`, `tests/test_structure_lock.py` | Diagnostic (E2.4-A), verrou structurel (E2.4-B) |
-| `tests/test_env_sync.py`, `tests/test_documentation.py` | Variables d'environnement (E2.5), documentation (E2.6) |
+| `tests/test_env_sync.py`, `tests/test_documentation.py` | Variables d'environnement (E2.5), documentation (E2.6), politique de validation : niveaux D/F et exception de date (chantier 2.3) |
 | `tests/test_version_upgrade.py` | Mise à jour des vraies versions publiées (`RELEASES` : empreintes des tags) vers la version courante (E2.7, E3.5 ter) |
 | `requirements-dev.txt` | Outillage du générateur (copier) — ne pas mélanger avec `template/backend/requirements.txt` |
 | `CHANGELOG.md` | Versions publiées (tags) et changements non publiés ; notes d'intervention manuelle |
@@ -58,7 +58,8 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
   pour les projets qu'une fois tagué : `copier copy` et `copier update` utilisent le **dernier tag**.
   Le noter sous « Non publié » dans `CHANGELOG.md` tant qu'aucun tag ne le contient.
 - Tags SemVer **annotés** (`vMAJEUR.MINEUR.CORRECTIF`), posés uniquement sur un commit validé (tests
-  rapides et complets verts) : `git tag -a v0.6.0 -m "…"`. **Jamais** de tag sans décision explicite
+  rapides et complets verts sur le dernier changement de niveau F, changements ultérieurs validés à leur niveau
+  ou par l'« Exception : date de publication ») : `git tag -a v0.6.0 -m "…"`. **Jamais** de tag sans décision explicite
   du propriétaire, jamais déplacé ni supprimé une fois publié, jamais posé sur un commit non validé.
 - Publier un tag (`git push origin v0.6.0`) est une décision du propriétaire, après mise à jour de
   `CHANGELOG.md` (section de version, interventions manuelles, limites).
@@ -67,6 +68,116 @@ Les règles du projet généré (stack, sécurité, fichiers sensibles, commande
 - Toujours documenter la génération avec un chemin **absolu** (`"$PWD"`) ou une URL Git, jamais `.` :
   Copier enregistre `_src_path` tel quel, et un chemin relatif fait échouer `copier update` lancé depuis
   le projet (contournement documenté dans les README, testé par `tests/test_version_upgrade.py`).
+
+- Le modèle `template/` est issu du boilerplate interne (commits `87c7b64` à `b7316ff`, intégré en `083c396`) :
+  il n'a pas de version propre et suit celle du générateur (versionnement commun, décision du propriétaire).
+
+## Niveaux de validation
+
+Le niveau se déduit du **diff réel** (ajouts, suppressions, renommages et changements de mode compris), jamais
+d'une déclaration : `python tests/test_documentation.py --niveau main` (code 0 : niveau D ; 1 : niveau F ;
+2 : erreur). **En cas de doute : niveau F.**
+
+- Fichiers admissibles au niveau D (liste exhaustive, modification seulement) : `README.md`, `CHANGELOG.md`,
+  `CLAUDE.md` (section « Organisation » seulement).
+- **Niveau D** — documentation racine seule : tous les fichiers changés sont dans cette liste, aucun n'est
+  ajouté, supprimé, renommé ni changé de mode. Validation : `test_documentation.py` complet avec
+  `GENERATOR_BACKEND_PYTHON` (aucun échec, tests ignorés justifiés), `git diff --check`, et chaque commande
+  documentée nouvelle ou modifiée (listée par `--niveau`) **réellement exécutée** dans un dossier temporaire
+  isolé. Une commande de publication (push, tag, GitHub Release), destructive ou soumise à une autorisation
+  distincte n'est **jamais** exécutée pour satisfaire cette règle : simulation appropriée (`--dry-run`, dépôt
+  temporaire) ou demande d'autorisation au propriétaire. Pas de suites longues.
+- **Niveau F** — tout le reste : `template/`, `tests/`, `copier.yml`, `requirements-dev.txt`, `.gitattributes`,
+  `.gitignore`, `LICENSE`, tout fichier ajouté, supprimé, renommé ou non reconnu, et **toute modification des
+  règles de CLAUDE.md** (validation, sécurité, maintenance, publication : toute section autre que
+  « Organisation »). Une modification **mixte** (D et F) relève intégralement du niveau F. Validation : suite
+  rapide **puis** suite complète (`GENERATOR_FULL=1`, Docker, `GENERATOR_BACKEND_PYTHON`), l'une après
+  l'autre, la complète seulement si la rapide a le code 0 (voir « Environnement des suites longues »).
+- Le commit doit être **identique au diff validé** (comparaison de `git diff` avec le patch archivé avant les
+  tests) ; sinon, nouvelle validation.
+- Une règle nouvelle ou assouplie ne s'applique **jamais** au commit qui l'introduit : celui-ci est validé selon
+  les règles en vigueur avant lui.
+
+## Exception : date de publication
+
+Seule exception à la validation complète d'un commit à taguer. Conditions, **toutes** requises :
+
+1. un commit **exclusivement consacré à la date**, sans aucune modification fonctionnelle associée ;
+2. son parent est le commit candidat **préalablement validé** (suites rapide et complète vertes) ;
+3. diff **strictement limité à la date** de la version concernée (titre `## [X.Y.Z] — AAAA-MM-JJ` du
+   CHANGELOG et, au besoin, la date de cette version dans le README) :
+   `python tests/test_documentation.py --date-seulement HEAD~1 --cible HEAD` doit répondre 0 ;
+4. **autorisation écrite préalable** du propriétaire ;
+5. `test_documentation.py` vert avec les paramètres de publication appropriés (`GENERATOR_RELEASE=vX.Y.Z`
+   avant le tag, sans cette variable après) ;
+6. preuves conservées ; le message de commit cite l'empreinte complète du commit validé.
+
+Toute autre modification annule l'exception : le commit relève alors du niveau F.
+
+## Autorisations distinctes
+
+Six décisions **distinctes** et explicites du propriétaire ; aucune n'est **jamais déduite** d'une validation
+précédente ni d'une autre autorisation :
+
+1. **Création du commit** (fichiers ajoutés un par un, jamais `git add -A` dans le dépôt du générateur) ;
+2. **Intégration locale** dans `main` (`git merge --ff-only`, jamais de commit de fusion) ;
+3. **Push de `main`** ;
+4. **Création du tag** (annoté, sur un commit validé) ;
+5. **Publication du tag** ;
+6. **Création de la GitHub Release** (tag existant, aucun fichier joint, corps vérifié après publication).
+
+Un **push atomique** de `main` et du tag (`git push --atomic origin refs/heads/main refs/tags/vX.Y.Z`) n'est
+possible que sur autorisation explicite couvrant les deux. Les étapes 1 et 2 ne publient rien : seul un tag
+publié change ce que reçoivent les utilisateurs.
+
+## Environnement des suites longues
+
+Avant **toute** suite rapide ou complète, et de nouveau à la fin :
+
+- VS Code **et ses installateurs** (`CodeSetup`) fermés, contrôlés par nom, chemin et ligne de commande ; aucun
+  programme lancé depuis `%TEMP%` (cause connue de `WinError 32` / `WinError 5`) ; aucun ancien processus de
+  test actif ;
+- poste **sur secteur** au début et à la fin, couvercle ouvert, **maintien d'éveil** actif ; un événement
+  Kernel-Power pendant l'exécution (105 changement d'alimentation, 42 mise en veille, 107 reprise) rend la
+  suite **non retenue** : elle est relancée ;
+- suite complète : Docker opérationnel (`docker info` code 0) ;
+- `GENERATOR_BACKEND_PYTHON` défini **pour le seul processus des tests**, vers un interpréteur où `django` et
+  `psycopg` s'importent (vérifié avant) ; `GENERATOR_RELEASE` absent sauf version candidate ;
+  `PYTHONIOENCODING` et `PYTHONUTF8` retirés ; variables restaurées ensuite ;
+- espace disque et mémoire suffisants ; aucune autre suite en parallèle ;
+- les services et conteneurs des autres projets ne sont **jamais** arrêtés (les tests sur base réelle
+  choisissent un port libre).
+
+## Gestion des échecs
+
+- Arrêt immédiat ; journaux conservés tels quels ; **aucune correction ni relance automatique**.
+- Diagnostic écrit, cause classée (code, environnement, outil externe) avec ses preuves ; le code de sortie 0
+  d'un outil ne suffit pas à conclure.
+- Relance seulement sur autorisation, dans un **nouveau journal** (jamais écrasé) ; après un échec
+  d'environnement corrigé, la suite concernée est relancée **entièrement**.
+- Un résultat n'est jamais déduit ni présenté comme exécuté : un test ignoré n'est pas un test réussi.
+
+## Preuves et traçabilité
+
+- Journaux et rapports **hors du dépôt**, dans un dossier durable par lot ou chantier.
+- Chaque journal de suite consigne : commande exacte, versions (Python, Copier, interpréteur backend, Node.js,
+  npm, Git, Docker), variables utiles, début, fin, durée, **code de sortie réel**, alimentation.
+- Empreintes SHA256 par lot (`SHA256SUMS-…`), **jamais réécrites** : une nouvelle version d'une preuve est un
+  nouveau fichier ; les preuves précédentes sont vérifiées avant chaque étape.
+- Aucune surveillance ne garde un journal ouvert pendant son écriture (pas de `tail -F`) : lecture ponctuelle.
+
+## Contrôles automatisés et procéduraux
+
+| Contrôle | Automatisé | Où |
+|---|---|---|
+| Niveau D/F du diff réel (ajouts, suppressions, renommages, modes, sections de CLAUDE.md) | oui | `validation_level`, `ValidationPolicyTests` |
+| Liste des commandes documentées nouvelles ou modifiées | oui | `changed_command_lines` (affichée par `--niveau`) |
+| Exécution réelle de ces commandes | non : procédural | dossier temporaire isolé |
+| Diff limité à la date d'une seule version | oui | `release_date_problems`, `--date-seulement` |
+| Parent validé, autorisation écrite, message du commit de date | non : procédural | preuves du lot |
+| Cohérence CHANGELOG, README et tags | oui | `release_problems`, `ReleaseProcessTests` |
+| Présence de ces règles dans CLAUDE.md | oui | `PolicyDocumentationTests` |
+| Environnement des suites longues, six autorisations, gestion des échecs, preuves | non : procédural | journaux et rapports |
 
 ## Précautions pour les mises à jour Copier
 
@@ -107,6 +218,8 @@ python -m unittest discover -s tests -v                       # tests rapides (~
 $env:GENERATOR_FULL = "1"; python -m unittest discover -s tests -v; Remove-Item Env:GENERATOR_FULL
 copier copy "$PWD" ..\mon-projet                              # générer un projet (dernier tag)
 copier copy --vcs-ref HEAD "$PWD" ..\essai                    # essayer l'état courant (non distribuable)
+python tests/test_documentation.py --niveau main              # niveau D ou F du diff réel (0 : D, 1 : F, 2 : erreur)
+python tests/test_documentation.py --date-seulement HEAD~1 --cible HEAD   # exception de date (0 : conforme)
 ```
 
 ## Avant une publication (tag)
@@ -125,7 +238,8 @@ copier copy --vcs-ref HEAD "$PWD" ..\essai                    # essayer l'état 
       commit définitif et le tag
 - [ ] Confidentialité avant le push : aucune adresse e-mail personnelle dans les auteurs, committers et taggers
       (`git log --all --format='%an %ae %cn %ce'`, `git cat-file -p <tag>`) ni dans les fichiers suivis
-- [ ] Suites longues sous Windows : poste sur secteur, **couvercle ouvert**, sans mise en veille (une veille
+- [ ] Commit tagué validé selon « Niveaux de validation » (ou « Exception : date de publication »)
+- [ ] Suites longues sous Windows (« Environnement des suites longues ») : poste sur secteur, **couvercle ouvert**, sans mise en veille (une veille
       provoque des `TimeoutExpired` à délai négatif, sans rapport avec le code)
 - [ ] Décision explicite du propriétaire pour créer et publier le tag
 
@@ -156,6 +270,7 @@ candidate déclarée par `GENERATOR_RELEASE=vX.Y.Z`, strictement supérieure au 
 
 ## Avant un commit
 
-- [ ] Tests du générateur verts (rapides et complets)
+- [ ] Validation du niveau du diff réel (« Niveaux de validation ») : niveau F = tests du générateur verts
+      (rapides et complets) ; niveau D = `test_documentation.py`, `git diff --check`, commandes modifiées exécutées
 - [ ] `git status` : aucun `.env`, `db.sqlite3`, `.venv*`, `node_modules` proposé
 - [ ] Les fichiers protégés listés dans `template/CLAUDE.md` ne sont modifiés qu'avec justification

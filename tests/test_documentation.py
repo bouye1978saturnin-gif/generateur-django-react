@@ -21,6 +21,7 @@ Vérifications :
     python -m unittest discover -s tests -p "test_documentation.py" -v
 """
 
+import difflib
 import json
 import os
 import re
@@ -898,5 +899,461 @@ class RootDocumentationTests(unittest.TestCase):
         self.assertIn("**Jamais** de tag sans décision explicite", claude)
 
 
+# ── Politique de validation (chantier 2.3, CLAUDE.md « Niveaux de validation ») ──────────────────────────────
+# Niveaux D (documentation racine seule) et F (tout le reste), exception « date de publication ».
+# Classement fondé sur le diff réel : `python tests/test_documentation.py --niveau BASE [--cible REF]`.
+
+LEVEL_D_FILES = ("README.md", "CHANGELOG.md", "CLAUDE.md")
+CLAUDE_D_SECTIONS = ("## Organisation",)  # seules sections de CLAUDE.md modifiables au niveau D
+DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+PREAMBLE = "(préambule)"
+HEADING_CHANGE = "(titre de section ajouté, supprimé ou modifié)"
+POLICY_SECTIONS = ("## Niveaux de validation", "## Exception : date de publication", "## Autorisations distinctes",
+                   "## Environnement des suites longues", "## Gestion des échecs", "## Preuves et traçabilité",
+                   "## Contrôles automatisés et procéduraux")
+# Jamais dans un bloc de commandes de la documentation racine (en plus de FORBIDDEN_IN_COMMANDS)
+POLICY_FORBIDDEN = ["git push --force", "git push -f", "--force-with-lease", "--no-verify", "git tag -d", "git tag -f",
+                    "git push origin :", "Stop-Process", "taskkill", "Set-MpPreference", "--no-gpg-sign"]
+
+
+def git_output(repo, *args):
+    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace")
+    if result.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} : {result.stderr.strip()}")
+    return result.stdout
+
+
+def diff_changes(repo, base, head=None):
+    """Changements réels de `base` à `head` (None : arbre de travail, fichiers non suivis compris) :
+    liste de (statut, ancien chemin, nouveau chemin, mode modifié)."""
+    fields = git_output(repo, "diff", "--raw", "-z", "-M", "--no-ext-diff", base, *([head] if head else [])).split("\0")
+    changes, i = [], 0
+    while i < len(fields) and fields[i].startswith(":"):
+        old_mode, new_mode, _, _, status = fields[i][1:].split()
+        if status[0] in "RC":
+            old, new, i = fields[i + 1], fields[i + 2], i + 3
+        else:
+            old = new = fields[i + 1]
+            i += 2
+        changes.append((status[0], old, new, status[0] == "M" and old_mode != new_mode))
+    if head is None:
+        changes += [("A", path, path, False)
+                    for path in git_output(repo, "ls-files", "--others", "--exclude-standard", "-z").split("\0") if path]
+    return changes
+
+
+def file_text(repo, ref, path):
+    """Texte de `path` à `ref` (None : arbre de travail), fins de ligne normalisées."""
+    if ref is None:
+        data = (Path(repo) / path).read_bytes()
+    else:
+        data = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=repo, capture_output=True, check=True).stdout
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def changed_blocks(old, new):
+    """Blocs de lignes différents (opcodes difflib) entre deux textes."""
+    a, b = old.split("\n"), new.split("\n")
+    return a, b, [op for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
+
+
+def touched_sections(old, new):
+    """Sections « ## » touchées par le passage de `old` à `new` (titres ajoutés ou modifiés signalés)."""
+    def sections(lines):
+        current, result = PREAMBLE, []
+        for line in lines:
+            if line.startswith("## "):
+                current = line.rstrip()
+            result.append(current)
+        return result
+
+    a, b, blocks = changed_blocks(old, new)
+    sa, sb = sections(a), sections(b)
+    touched = set()
+    for _, i1, i2, j1, j2 in blocks:
+        touched.update(sa[i1:i2] + sb[j1:j2])
+        if i1 == i2:  # insertion : rattachée aussi à la section qui la précède
+            touched.add(sa[i1 - 1] if i1 else PREAMBLE)
+        if any(line.startswith("## ") for line in a[i1:i2] + b[j1:j2]):
+            touched.add(HEADING_CHANGE)
+    return touched
+
+
+def changed_command_lines(old, new):
+    """Commandes documentées nouvelles ou modifiées (à exécuter réellement au niveau D)."""
+    before = set(command_lines(old))
+    return list(dict.fromkeys(line for line in command_lines(new) if line not in before))
+
+
+def validation_level(repo, base, head=None):
+    """(« D » ou « F », raisons du niveau F, commandes à vérifier) pour le diff réel de `base` à `head`."""
+    changes = diff_changes(repo, base, head)
+    reasons, commands = [], []
+    if not changes:
+        reasons.append("diff vide : rien à valider (niveau F par prudence)")
+    for status, old, new, mode_changed in changes:
+        if status != "M":
+            renamed = f" -> {new}" if new != old else ""
+            reasons.append(f"{status} {old}{renamed} : ajout, suppression, renommage ou changement de type")
+        elif mode_changed:
+            reasons.append(f"{new} : mode du fichier modifié")
+        elif new not in LEVEL_D_FILES:
+            reasons.append(f"{new} : fichier hors de la liste du niveau D")
+        else:
+            before, after = file_text(repo, base, new), file_text(repo, head, new)
+            if new == "CLAUDE.md":
+                outside = sorted(touched_sections(before, after) - set(CLAUDE_D_SECTIONS))
+                if outside:
+                    reasons.append("CLAUDE.md : règles modifiées (" + ", ".join(outside) + ")")
+            commands += changed_command_lines(before, after)
+    return ("F" if reasons else "D"), reasons, list(dict.fromkeys(commands))
+
+
+def release_date_problems(repo, base, head=None):
+    """Écarts à l'« Exception : date de publication » (liste vide : diff conforme) et versions concernées.
+    Contrôle du diff seulement : parent validé, autorisation écrite et tests restent procéduraux."""
+    problems, versions = [], set()
+    changes = diff_changes(repo, base, head)
+    if "CHANGELOG.md" not in {new for _, _, new, _ in changes}:
+        problems.append("CHANGELOG.md : la date de la section de version doit changer")
+    for status, _, new, mode_changed in changes:
+        if status != "M" or mode_changed or new not in ("CHANGELOG.md", "README.md"):
+            problems.append(f"{status} {new} : seule la date de CHANGELOG.md et de README.md peut changer")
+            continue
+        a, b, blocks = changed_blocks(file_text(repo, base, new), file_text(repo, head, new))
+        for tag, i1, i2, j1, j2 in blocks:
+            if tag != "replace" or i2 - i1 != j2 - j1:
+                problems.append(f"{new} : lignes ajoutées ou supprimées")
+                continue
+            for before, after in zip(a[i1:i2], b[j1:j2]):
+                if len(DATE_RE.findall(before)) != 1 or DATE_RE.sub("#", before) != DATE_RE.sub("#", after):
+                    problems.append(f"{new} : modification autre qu'une date : {after.strip()[:90]}")
+                elif new == "CHANGELOG.md":
+                    heading = SECTION_RE.match(after)
+                    if heading:
+                        versions.add(heading.group(1))
+                    else:
+                        problems.append(f"CHANGELOG.md : date hors d'un titre de version : {after.strip()[:90]}")
+                else:
+                    mentioned = re.findall(r"\bv(\d+\.\d+\.\d+)\b", after)
+                    if mentioned:
+                        versions.update(mentioned)
+                    else:
+                        problems.append(f"README.md : date sans version sur la même ligne : {after.strip()[:90]}")
+    if len(versions) > 1:
+        problems.append("plusieurs versions concernées : " + ", ".join(sorted(versions)))
+    return problems, sorted(versions)
+
+
+def policy_main(argv):
+    """Interface en ligne de commande (CLAUDE.md) : codes 0 (D / conforme), 1 (F / non conforme), 2 (erreur)."""
+    import argparse
+    parser = argparse.ArgumentParser(prog="python tests/test_documentation.py",
+                                     description="Politique de validation du générateur (CLAUDE.md).")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--niveau", metavar="BASE", help="niveau D ou F du diff réel depuis BASE")
+    mode.add_argument("--date-seulement", metavar="BASE", help="diff depuis BASE limité à une date de publication ?")
+    parser.add_argument("--cible", metavar="REF", help="commit comparé (défaut : arbre de travail)")
+    args = parser.parse_args(argv)
+    try:
+        repo = git_output(Path.cwd(), "rev-parse", "--show-toplevel").strip()
+        if args.niveau:
+            level, reasons, commands = validation_level(repo, args.niveau, args.cible)
+            print(f"NIVEAU {level}")
+            for reason in reasons:
+                print(f"  - {reason}")
+            for command in commands:
+                print(f"  commande documentée à vérifier réellement : {command}")
+            return 0 if level == "D" else 1
+        problems, versions = release_date_problems(repo, args.date_seulement, args.cible)
+        print(f"DATE SEULEMENT : {'conforme' if not problems else 'non conforme'} ; versions : {', '.join(versions) or '-'}")
+        for problem in problems:
+            print(f"  - {problem}")
+        return 0 if not problems else 1
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as error:
+        print(f"ERREUR : {error}")
+        return 2
+
+
+class ValidationPolicyTests(unittest.TestCase):
+    """Niveaux D/F et exception de date sur des dépôts Git temporaires, et sur l'historique publié du dépôt."""
+
+    CLAUDE = ("# CLAUDE.md\n\nIntroduction.\n\n## Organisation\n\n| Chemin | Rôle |\n|---|---|\n| `a` | b |\n\n"
+              "## Règles du générateur\n\n- règle 1\n\n## Commandes\n\n```powershell\ngit status\n```\n")
+    CHANGELOG = ("# Changelog\n\n## Non publié\n\nRien.\n\n## [1.2.0] — 2026-01-02\n\nPréparé le 2026-01-01.\n\n"
+                 "## [1.1.0] — 2025-12-01\n\nTexte.\n")
+    README = ("# Projet\n\n> Dernière version publiée : **`v1.2.0`**, publiée le\n> 2026-01-02 (tag v1.2.0).\n\n"
+              "```powershell\ngit status\n```\n")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="copier-policy-test-")
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.git("init", "-q", "-b", "main")
+        for path, text in {"CLAUDE.md": self.CLAUDE, "CHANGELOG.md": self.CHANGELOG, "README.md": self.README,
+                           "LICENSE": "MIT\n", "copier.yml": "a: 1\n", "tests/test_x.py": "x = 1\n",
+                           "template/a.txt": "a\n", ".gitattributes": "* text=auto eol=lf\n"}.items():
+            self.write(path, text)
+        self.base = self.commit("base")
+
+    def git(self, *args):
+        result = subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                                 "-c", "commit.gpgSign=false", "-c", "core.autocrlf=false", "-c", "core.hooksPath=",
+                                 *args], cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def write(self, path, text):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+
+    def edit(self, path, old, new):
+        text = (self.repo / path).read_text(encoding="utf-8")
+        self.assertEqual(text.count(old), 1, old)
+        self.write(path, text.replace(old, new))
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def reset(self):
+        self.git("reset", "-q", "--hard", self.base)
+        self.git("clean", "-q", "-fd")
+
+    def level(self, head=None):
+        level, reasons, _ = validation_level(self.repo, self.base, head)
+        return level, " | ".join(reasons)
+
+    def test_root_documentation_only_is_level_d(self):
+        self.edit("README.md", "# Projet", "# Projet renommé")
+        self.edit("CHANGELOG.md", "Rien.", "Correction de la documentation.")
+        self.assertEqual(self.level(), ("D", ""))  # arbre de travail
+        self.assertEqual(self.level(self.commit("docs")), ("D", ""))  # commit
+
+    def test_mixed_change_is_entirely_level_f(self):
+        self.edit("README.md", "# Projet", "# Projet renommé")
+        self.edit("tests/test_x.py", "x = 1", "x = 2")
+        level, reasons = self.level(self.commit("mixte"))
+        self.assertEqual(level, "F")
+        self.assertIn("tests/test_x.py : fichier hors de la liste du niveau D", reasons)
+        self.assertNotIn("README.md", reasons)
+
+    def test_unrecognized_and_sensitive_files_are_level_f(self):
+        for path in ("LICENSE", "copier.yml", "tests/test_x.py", "template/a.txt", ".gitattributes"):
+            with self.subTest(fichier=path):
+                self.write(path, "modifié\n")
+                self.assertEqual(self.level(), ("F", f"{path} : fichier hors de la liste du niveau D"))
+                self.reset()
+
+    def test_additions_deletions_renames_and_modes_are_level_f(self):
+        self.write("NOTES.md", "nouveau\n")  # non suivi : compté quand même
+        self.assertEqual(self.level()[0], "F")
+        self.assertIn("A NOTES.md", self.level()[1])
+        self.reset()
+        (self.repo / "CHANGELOG.md").unlink()
+        self.assertIn("D CHANGELOG.md", self.level()[1])
+        self.reset()
+        self.git("mv", "README.md", "LISEZMOI.md")
+        level, reasons = self.level(self.commit("renommage"))
+        self.assertEqual(level, "F")
+        self.assertIn("R README.md -> LISEZMOI.md", reasons)
+        self.reset()
+        self.git("update-index", "--chmod=+x", "README.md")
+        self.assertEqual(self.level(self.commit("mode")), ("F", "README.md : mode du fichier modifié"))
+
+    def test_empty_diff_is_level_f(self):
+        self.assertEqual(self.level()[0], "F")
+        self.assertEqual(self.level(self.commit("vide"))[0], "F")
+
+    def test_claude_md_rules_are_level_f_descriptive_section_is_level_d(self):
+        self.edit("CLAUDE.md", "| `a` | b |", "| `a` | b, c |")
+        self.assertEqual(self.level(), ("D", ""))
+        cases = {
+            "règle modifiée": ("- règle 1", "- règle 1 assouplie", "## Règles du générateur"),
+            "règle ajoutée en fin de section": ("- règle 1\n", "- règle 1\n- règle 2\n", "## Règles du générateur"),
+            "commande modifiée": ("```powershell\ngit status", "```powershell\ngit log", "## Commandes"),
+            "nouvelle section": ("## Commandes", "## Nouvelle règle\n\n- r\n\n## Commandes", HEADING_CHANGE),
+            "section descriptive renommée": ("## Organisation", "## Organisation du dépôt", HEADING_CHANGE),
+            "préambule": ("Introduction.", "Introduction modifiée.", PREAMBLE),
+        }
+        for name, (old, new, expected) in cases.items():
+            with self.subTest(cas=name):
+                self.reset()
+                self.edit("CLAUDE.md", old, new)
+                level, reasons = self.level()
+                self.assertEqual(level, "F")
+                self.assertIn("CLAUDE.md : règles modifiées", reasons)
+                self.assertIn(expected, reasons)
+
+    def test_changed_documented_commands_are_listed(self):
+        self.edit("README.md", "```powershell\ngit status\n```",
+                  "```powershell\ngit status\ngit log --oneline -5  # historique\n```")
+        level, _, commands = validation_level(self.repo, self.base)
+        self.assertEqual((level, commands), ("D", ["git log --oneline -5"]))
+        self.assertEqual(changed_command_lines("```powershell\na\n```", "```powershell\na\nb ; c\n```"), ["b", "c"])
+
+    def test_release_date_only_exception(self):
+        self.edit("CHANGELOG.md", "## [1.2.0] — 2026-01-02", "## [1.2.0] — 2026-01-05")
+        self.edit("README.md", "> 2026-01-02 (tag v1.2.0).", "> 2026-01-05 (tag v1.2.0).")
+        self.assertEqual(release_date_problems(self.repo, self.base, self.commit("date")), ([], ["1.2.0"]))
+        violations = {
+            "autre texte modifié": [("CHANGELOG.md", "Texte.", "Texte modifié.")],
+            "date hors d'un titre": [("CHANGELOG.md", "Préparé le 2026-01-01.", "Préparé le 2026-01-03.")],
+            "date et texte sur la même ligne": [("CHANGELOG.md", "## [1.2.0] — 2026-01-02", "## [1.2.1] — 2026-01-05")],
+            "deux versions": [("CHANGELOG.md", "## [1.2.0] — 2026-01-02", "## [1.2.0] — 2026-01-05"),
+                              ("CHANGELOG.md", "## [1.1.0] — 2025-12-01", "## [1.1.0] — 2025-12-02")],
+            "README seul": [("README.md", "> 2026-01-02 (tag v1.2.0).", "> 2026-01-05 (tag v1.2.0).")],
+            "autre fichier": [("CHANGELOG.md", "## [1.2.0] — 2026-01-02", "## [1.2.0] — 2026-01-05"),
+                              ("LICENSE", "MIT", "MIT modifiée")],
+            "ligne ajoutée": [("CHANGELOG.md", "## [1.2.0] — 2026-01-02", "## [1.2.0] — 2026-01-05\n\nAjout.")],
+        }
+        for name, edits in violations.items():
+            with self.subTest(cas=name):
+                self.reset()
+                for path, old, new in edits:
+                    self.edit(path, old, new)
+                problems, _ = release_date_problems(self.repo, self.base, self.commit(name))
+                self.assertNotEqual(problems, [], name)
+
+    def test_command_line_interface_and_exit_codes(self):
+        script = Path(__file__).resolve()
+        def run(*args):
+            result = subprocess.run([sys.executable, str(script), *args], cwd=self.repo, capture_output=True,
+                                    text=True, encoding="utf-8", errors="replace", env=env_without_overrides(),
+                                    timeout=120)
+            return result.returncode, result.stdout
+        self.edit("README.md", "# Projet", "# Projet renommé")
+        self.assertEqual(run("--niveau", self.base), (0, "NIVEAU D\n"))
+        self.edit("copier.yml", "a: 1", "a: 2")
+        code, output = run("--niveau", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("copier.yml : fichier hors de la liste du niveau D", output)
+        self.assertEqual(run("--niveau", "ref-inexistante")[0], 2)
+        self.reset()
+        self.edit("CHANGELOG.md", "## [1.2.0] — 2026-01-02", "## [1.2.0] — 2026-01-05")
+        head = self.commit("date")
+        self.assertEqual(run("--date-seulement", "HEAD~1", "--cible", "HEAD"),
+                         (0, "DATE SEULEMENT : conforme ; versions : 1.2.0\n"))
+        self.assertEqual(run("--date-seulement", self.git("rev-parse", "HEAD~1"), "--cible", head)[0], 0)
+        self.write("LICENSE", "MIT modifiée\n")  # arbre de travail : date et autre fichier
+        self.assertEqual(run("--date-seulement", "HEAD~1")[0], 1)
+
+    def test_published_history_is_classified(self):
+        """Commits réels : 44d863d (documentation, D), 6d5f355 (tests, F), 8ec3af1 (date seule de v0.6.2)."""
+        commits = {"0d92630": "0d9263071fa8417127f1206ef8d8c8f2ebf62792",
+                   "8ec3af1": "8ec3af143646ede6ffc9d17edeb6cbbd0b445445",
+                   "44d863d": "44d863d8ed5452f027a853a76c724d466a79aa0c",
+                   "6d5f355": "6d5f355e61fd66cbcfc4bf9b05baef36f9fd9cf2"}
+        missing = [name for name, sha in commits.items()
+                   if subprocess.run(["git", "cat-file", "-e", f"{sha}^{{commit}}"], cwd=REPO_ROOT,
+                                     capture_output=True).returncode != 0]
+        if missing:
+            self.skipTest(f"historique incomplet (clone superficiel ?) : {', '.join(missing)} absent(s)")
+        c = commits
+        self.assertEqual(validation_level(REPO_ROOT, c["8ec3af1"], c["44d863d"])[:2], ("D", []))
+        level, reasons, _ = validation_level(REPO_ROOT, c["44d863d"], c["6d5f355"])
+        self.assertEqual(level, "F")
+        self.assertIn("tests/test_version_upgrade.py : fichier hors de la liste du niveau D", reasons)
+        self.assertEqual(release_date_problems(REPO_ROOT, c["0d92630"], c["8ec3af1"]), ([], ["0.6.2"]))
+        self.assertNotEqual(release_date_problems(REPO_ROOT, c["8ec3af1"], c["44d863d"])[0], [])
+        parent = git_output(REPO_ROOT, "rev-parse", f"{c['0d92630']}^").strip()
+        self.assertEqual(validation_level(REPO_ROOT, parent, c["0d92630"])[0], "F")
+
+
+class PolicyDocumentationTests(unittest.TestCase):
+    """Règles de maintenance et de publication présentes dans CLAUDE.md et cohérentes avec le code."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.claude = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        cls.sections = {part.split("\n", 1)[0]: part for part in re.split(r"(?m)^(?=## )", cls.claude)}
+
+    def section(self, heading):
+        self.assertIn(heading, self.sections, f"section absente : {heading}")
+        return normalized(self.sections[heading])
+
+    def test_policy_sections_are_present(self):
+        for heading in POLICY_SECTIONS:
+            with self.subTest(section=heading):
+                self.assertIn(f"\n{heading}\n", self.claude)
+
+    def test_level_d_list_matches_classifier(self):
+        line = re.search(r"^- Fichiers admissibles au niveau D .*?(?=^- )", self.claude, re.MULTILINE | re.DOTALL)
+        self.assertIsNotNone(line, "liste des fichiers du niveau D absente")
+        self.assertEqual(tuple(re.findall(r"`([^`]+)`", line.group(0))), LEVEL_D_FILES)
+        for heading in CLAUDE_D_SECTIONS:
+            self.assertIn(f"section « {heading[3:]} » seulement", normalized(line.group(0)))
+            self.assertIn(heading, self.sections)
+        text = self.section("## Niveaux de validation")
+        for phrase in ("**diff réel**", "**En cas de doute : niveau F.**", "modification **mixte**",
+                       "**toute modification des règles de CLAUDE.md**", "**jamais** exécutée pour satisfaire",
+                       "**identique au diff validé**", "ne s'applique **jamais** au commit qui l'introduit",
+                       "`python tests/test_documentation.py --niveau main`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_release_date_exception_conditions(self):
+        text = self.section("## Exception : date de publication")
+        for phrase in ("**exclusivement consacré à la date**", "**préalablement validé**",
+                       "**strictement limité à la date**", "**autorisation écrite préalable**",
+                       "`GENERATOR_RELEASE=vX.Y.Z`", "preuves conservées", "empreinte complète du commit validé",
+                       "Toute autre modification annule l'exception",
+                       "`python tests/test_documentation.py --date-seulement HEAD~1 --cible HEAD`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_six_distinct_authorizations_in_order(self):
+        text = self.section("## Autorisations distinctes")
+        steps = ["1. **Création du commit**", "2. **Intégration locale**", "3. **Push de `main`**",
+                 "4. **Création du tag**", "5. **Publication du tag**", "6. **Création de la GitHub Release**"]
+        positions = [text.find(step) for step in steps]
+        self.assertNotIn(-1, positions, "étape absente")
+        self.assertEqual(positions, sorted(positions), "ordre des autorisations")
+        for phrase in ("**jamais déduite**", "**push atomique**", "autorisation explicite couvrant les deux"):
+            self.assertIn(phrase, text)
+
+    def test_long_suite_environment_checks(self):
+        text = self.section("## Environnement des suites longues")
+        for phrase in ("`CodeSetup`", "`%TEMP%`", "aucun ancien processus de test", "**sur secteur**",
+                       "**maintien d'éveil**", "Kernel-Power", "**non retenue**", "`docker info`",
+                       "`GENERATOR_BACKEND_PYTHON`", "**pour le seul processus des tests**", "`psycopg`",
+                       "`PYTHONIOENCODING`", "aucune autre suite en parallèle", "**jamais** arrêtés"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
+
+    def test_failure_handling_and_evidence_rules(self):
+        failures, evidence = self.section("## Gestion des échecs"), self.section("## Preuves et traçabilité")
+        for phrase in ("**aucune correction ni relance automatique**", "**nouveau journal**",
+                       "relancée **entièrement**", "un test ignoré n'est pas un test réussi"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, failures)
+        for phrase in ("**hors du dépôt**", "**code de sortie réel**", "SHA256", "**jamais réécrites**", "`tail -F`"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, evidence)
+
+    def test_automated_controls_table_names_real_code(self):
+        text = self.sections["## Contrôles automatisés et procéduraux"]
+        self.assertIn("| Contrôle | Automatisé | Où |", text)
+        automated = [row for row in text.splitlines() if row.startswith("|") and "| oui |" in row]
+        procedural = [row for row in text.splitlines() if "| non : procédural |" in row]
+        self.assertTrue(automated and procedural)
+        for row in automated:
+            for name in re.findall(r"`([A-Za-z_]+)`", row.split("|")[3]):
+                with self.subTest(nom=name):
+                    self.assertIn(name, globals(), "nom cité dans le tableau mais absent du code")
+
+    def test_root_command_lines_contain_no_dangerous_command(self):
+        for name in ("README.md", "CLAUDE.md"):
+            for line in command_lines((REPO_ROOT / name).read_text(encoding="utf-8")):
+                for forbidden in POLICY_FORBIDDEN:
+                    with self.subTest(document=name, ligne=line, interdit=forbidden):
+                        self.assertNotIn(forbidden, line)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in ("--niveau", "--date-seulement"):
+        sys.exit(policy_main(sys.argv[1:]))
     unittest.main()
